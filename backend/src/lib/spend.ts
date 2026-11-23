@@ -89,12 +89,13 @@ export async function recordBenefitSpend(input: RecordSpendInput, existingTx?: D
     const period = await getOrCreatePeriod(tx, input.employeeId, input.occurredAt);
 
     // Still one atomic statement: the leaving-employee proration only tightens
-    // the ceiling (LEAST), it never needs a separate read-then-write.
+    // the ceiling (LEAST), it never needs a separate read-then-write. `held` is
+    // money set aside in active vouchers - it can't be spent at the till too.
     const cap = effectiveAllowance(Number(period.allowance), employee.lastWorkingDay, period.year, period.month);
     const updated = await tx.$queryRaw<{ id: string }[]>`
       UPDATE "BenefitPeriod"
       SET used = used + ${input.amount}, "updatedAt" = now()
-      WHERE id = ${period.id} AND used + ${input.amount} <= LEAST(allowance, ${cap})
+      WHERE id = ${period.id} AND used + held + ${input.amount} <= LEAST(allowance, ${cap})
       RETURNING id
     `;
 

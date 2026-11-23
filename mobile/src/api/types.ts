@@ -14,7 +14,8 @@ export interface CurrentBalance {
   month: number;
   allowance: number;
   used: number;
-  remaining: number;
+  held?: number; // set aside in active vouchers; optional so an older server still works
+  remaining: number; // redeemable: what can still be spent or turned into a voucher
   validFrom: string | null; // YYYY-MM-DD; null = no limit on that side
   validTo: string | null;
   ended?: boolean; // valid-to (or last working) day is over; optional so an older server still works
@@ -30,6 +31,17 @@ export interface Transaction {
   notes: string | null;
   status: string;
   reconciliationCode: string | null;
+}
+
+export interface Voucher {
+  id: string;
+  code: string; // 6 digits
+  amount: number;
+  status: "active" | "used" | "revoked" | "expired";
+  createdAt: string;
+  usedAt: string | null;
+  revokedAt: string | null;
+  validTill: string; // YYYY-MM-DD, the last day of the month it was created in
 }
 
 export interface ReconciliationCodeResponse {

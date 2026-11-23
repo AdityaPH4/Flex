@@ -148,6 +148,11 @@ export default function HomeScreen() {
             <Text style={styles.heroNumber}>
               {balance ? formatMoney(balance.remaining) : "—"}
             </Text>
+            {!!balance?.held && (
+              <Text style={styles.heroHeld} onPress={() => router.push("/(tabs)/vouchers")}>
+                + {formatMoney(balance.held)} held in vouchers
+              </Text>
+            )}
           </Card>
 
           <View style={styles.statsRow}>
@@ -272,6 +277,7 @@ const styles = StyleSheet.create({
   heroCard: { gap: spacing.sm },
   heroLabel: { ...t.label, color: colors.goldText, textTransform: "uppercase" },
   heroNumber: { ...t.heroNumber, color: colors.goldText },
+  heroHeld: { ...t.caption, color: colors.goldText },
   statsRow: { flexDirection: "row", gap: spacing.md },
   statCard: { flex: 1, gap: spacing.xs },
   statIconRow: { marginBottom: spacing.xs },

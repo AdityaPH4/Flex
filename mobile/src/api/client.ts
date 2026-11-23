@@ -4,6 +4,7 @@ import {
   type EmployeeProfile,
   type ReconciliationCodeResponse,
   type Transaction,
+  type Voucher,
 } from "./types";
 
 // Set EXPO_PUBLIC_API_URL in mobile/.env (see .env.example). Expo inlines
@@ -80,6 +81,14 @@ export const api = {
 
   transactionStatus: (id: string) =>
     request<{ id: string; status: string; accepted?: boolean }>(`/api/me/benefits/transactions/${encodeURIComponent(id)}/status`),
+
+  vouchers: () => request<{ vouchers: Voucher[] }>("/api/me/benefits/vouchers"),
+
+  createVoucher: (amount: number) =>
+    request<{ voucher: Voucher }>("/api/me/benefits/vouchers", { method: "POST", body: { amount } }),
+
+  revokeVoucher: (id: string) =>
+    request<{ voucher: Voucher }>(`/api/me/benefits/vouchers/${encodeURIComponent(id)}/revoke`, { method: "POST" }),
 
   createReconciliationCode: (params: { transactionId: string }) =>
     request<ReconciliationCodeResponse>("/api/me/benefits/reconciliation-code", {

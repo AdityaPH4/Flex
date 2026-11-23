@@ -18,10 +18,12 @@
  *   - All Transactions: every payment recorded today (the IST calendar day),
  *     one row per employee payment with its OTP, searchable by name, employee code or bill number.
  *
- * Two actions change a payment: "Reject" voids one payer, and "Accept"
- * (after a confirmation) marks the whole bill accepted so each payer's
- * phone shows the success tick. The card is then hidden on this device
- * (remembered in localStorage). Nothing here verifies an OTP.
+ * Three actions change a bill: "Reject" voids one payer, "Apply voucher" adds
+ * a voucher's full value to the bill as one more line (the card's total goes up
+ * by it; Reject on that line gives the voucher back), and "Accept" (after a
+ * confirmation) marks the whole bill accepted so each payer's phone shows the
+ * success tick. The card is then hidden on this device (remembered in
+ * localStorage). Nothing here verifies an OTP.
  */
 (() => {
   "use strict";
@@ -115,6 +117,9 @@
 
   const rupees = (n) =>
     "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // A voucher line is named after the voucher's owner, whose wallet it is spent from.
+  const payerName = (p) => (p.voucher ? "Voucher · " : "") + p.employeeName;
 
   const nowMs = () => Date.now() + state.skewMs;
 
@@ -280,7 +285,7 @@
       const row = el("div", "payer");
       const amount = el("span", "payer-amt", rupees(p.allowanceAmount));
       if (p.cashAmount > 0) amount.append(el("span", "payer-cash", " + " + rupees(p.cashAmount) + " cash"));
-      row.append(el("span", "payer-name", p.employeeName), el("span", "payer-id", "ID " + p.employeeCode));
+      row.append(el("span", "payer-name", payerName(p)), el("span", "payer-id", "ID " + p.employeeCode));
       if (p.code) row.append(el("span", "payer-code", formatCode(p.code)));
       row.append(amount);
       payers.append(row);
@@ -300,6 +305,10 @@
     reject.type = "button";
     reject.addEventListener("click", () => askReject(b));
     foot.append(reject);
+    const apply = el("button", "btn ghost", "Apply voucher");
+    apply.type = "button";
+    apply.addEventListener("click", () => askVoucher(b));
+    foot.append(apply);
     const button = el("button", "btn primary", "Accept");
     button.type = "button";
     button.addEventListener("click", () => askAccept(b));
@@ -390,7 +399,10 @@
   // (The same dialog also asks before accepting - see askAccept.)
 
   const rejectDialog = () => $("reject-dialog");
-  const closeReject = () => rejectDialog().classList.add("hidden");
+  const closeReject = () => {
+    rejectDialog().classList.add("hidden");
+    $("reject-extra").textContent = ""; // the voucher code box, if that is what was open
+  };
 
   // Deliberate friction: accepting takes the bill off the board, so the cashier confirms first.
   function askAccept(b) {
@@ -420,7 +432,7 @@
     const box = $("reject-actions");
     box.textContent = "";
     for (const p of b.payments) {
-      const pick = el("button", "btn ghost", p.employeeName + " · " + rupees(p.allowanceAmount));
+      const pick = el("button", "btn ghost", payerName(p) + " · " + rupees(p.allowanceAmount));
       pick.type = "button";
       pick.addEventListener("click", () => confirmReject(b, p));
       box.append(pick);
@@ -436,7 +448,8 @@
   function confirmReject(b, p) {
     $("reject-title").textContent = "Reject this payment?";
     $("reject-text").textContent =
-      p.employeeName + " (ID " + p.employeeCode + ") · " + rupees(p.allowanceAmount) + " · Bill " + b.billNo + ".";
+      payerName(p) + " (ID " + p.employeeCode + ") · " + rupees(p.allowanceAmount) + " · Bill " + b.billNo + "." +
+      (p.voucher ? " The voucher goes back to its owner, unused." : "");
     const box = $("reject-actions");
     box.textContent = "";
     const keep = el("button", "btn ghost", "Keep it");
@@ -468,6 +481,92 @@
     renderLive();
   }
 
+  // The bill with a different set of payers: the totals and "last payer" follow from the list.
+  function withPayers(b, list) {
+    const sum = (f) => Math.round(list.reduce((n, x) => n + f(x), 0) * 100) / 100;
+    return {
+      ...b,
+      payments: list,
+      allowanceAmount: sum((x) => x.allowanceAmount),
+      cashAmount: sum((x) => x.cashAmount),
+      totalAmount: sum((x) => x.totalAmount),
+      lastMs: Math.max(...list.map((x) => Date.parse(x.createdAt))),
+    };
+  }
+
+  // ---------- applying a voucher ----------
+
+  const VOUCHER_ERRORS = {
+    voucher_not_found: "No voucher has that code. Check the digits and try again.",
+    voucher_used: "That voucher has already been used.",
+    voucher_revoked: "The owner cancelled that voucher.",
+    voucher_expired: "That voucher has expired.",
+    voucher_not_valid: "The voucher's owner can't spend any more, so it can't be used.",
+    bill_not_found: "That bill is no longer on the screen. Close this and look for it in All Transactions.",
+  };
+
+  function askVoucher(b) {
+    $("reject-title").textContent = "Apply a voucher";
+    $("reject-text").textContent =
+      "Bill " + b.billNo + " is " + rupees(b.totalAmount) + " now. Type the voucher's 6-digit code; " +
+      "its full value is added to the bill.";
+    const input = el("input");
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.autocomplete = "off";
+    input.placeholder = "000000";
+    input.setAttribute("aria-label", "Voucher code");
+    $("reject-extra").replaceChildren(input);
+
+    const box = $("reject-actions");
+    box.textContent = "";
+    const back = el("button", "btn ghost", "Cancel");
+    back.type = "button";
+    back.addEventListener("click", closeReject);
+    const go = el("button", "btn primary", "Apply voucher");
+    go.type = "button";
+    go.disabled = true;
+    go.addEventListener("click", () => doApplyVoucher(b, input.value, go));
+    box.append(back, go);
+
+    // Codes are read out as "954 018": keep the digits only, six at most.
+    input.addEventListener("input", () => {
+      input.value = input.value.replace(/\D/g, "").slice(0, 6);
+      go.disabled = input.value.length !== 6;
+      $("reject-error").classList.add("hidden");
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !go.disabled) go.click();
+    });
+
+    $("reject-error").classList.add("hidden");
+    rejectDialog().classList.remove("hidden");
+    input.focus();
+  }
+
+  // The server answers with the new line; show it (and the new total) straight away.
+  async function doApplyVoucher(b, code, button) {
+    button.disabled = true;
+    let payment;
+    try {
+      ({ payment } = await api("/vouchers/apply", { method: "POST", body: { code, billNo: b.billNo, outlet: b.outlet || null } }));
+    } catch (err) {
+      button.disabled = false;
+      if (err.status === 401) return signOut("Your session ended. Please sign in again.");
+      $("reject-error").textContent = VOUCHER_ERRORS[err.message] || "Couldn't apply it. Check the connection and try again.";
+      $("reject-error").classList.remove("hidden");
+      return;
+    }
+    closeReject();
+    const current = state.payments.get(b.id) || b;
+    // (A poll can have brought the new line in already.)
+    if (!current.payments.some((x) => x.id === payment.id)) {
+      state.payments.set(b.id, withPayers(current, [...current.payments, payment]));
+    }
+    renderLive();
+    if (state.tab === "all") loadTransactions();
+  }
+
   async function doReject(b, p, button) {
     button.disabled = true;
     try {
@@ -485,17 +584,7 @@
     // Take the payer off the card now; the next poll confirms it (and updates other screens).
     const left = b.payments.filter((x) => x.id !== p.id);
     if (left.length === 0) state.payments.delete(b.id);
-    else {
-      const sum = (f) => Math.round(left.reduce((n, x) => n + f(x), 0) * 100) / 100;
-      state.payments.set(b.id, {
-        ...b,
-        payments: left,
-        allowanceAmount: sum((x) => x.allowanceAmount),
-        cashAmount: sum((x) => x.cashAmount),
-        totalAmount: sum((x) => x.totalAmount),
-        lastMs: Math.max(...left.map((x) => Date.parse(x.createdAt))),
-      });
-    }
+    else state.payments.set(b.id, withPayers(b, left));
     renderLive();
     if (state.tab === "all") loadTransactions();
   }
@@ -596,7 +685,7 @@
 
     const who = el("div", "c-who");
     const detail = "ID " + t.employeeCode + (state.outlet === ALL && t.outlet ? " · " + t.outlet : "");
-    who.append(el("strong", null, t.employeeName), el("span", null, detail));
+    who.append(el("strong", null, payerName(t)), el("span", null, detail));
     row.append(who);
 
     row.append(el("div", "c-bill", t.billNo ? "Bill " + t.billNo : "—"));
@@ -680,7 +769,7 @@
           list: data.transactions.map((t) => ({
             ...t,
             createdMs: Date.parse(t.createdAt),
-            haystack: (t.employeeName + " " + t.employeeCode + " " + (t.billNo || "")).toLowerCase(),
+            haystack: (payerName(t) + " " + t.employeeCode + " " + (t.billNo || "")).toLowerCase(),
           })),
           truncated: !!data.truncated,
           dayStartMs: Date.parse(data.dayStart),

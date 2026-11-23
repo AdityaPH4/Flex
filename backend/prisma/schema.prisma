@@ -71,6 +71,7 @@ model Employee {
   sessions            Session[]
   benefitPeriods      BenefitPeriod[]
   transactions        BenefitTransaction[]
+  vouchers            Voucher[]
   reconciliationCodes ReconciliationCode[]
 
   createdAt DateTime @default(now())
@@ -112,8 +113,10 @@ model BenefitPeriod {
   used      Decimal @db.Decimal(10, 2) @default(0)
   revokedAt DateTime? // admin "Revoke balance" (latest time); listed on the Employees tab
   allowanceBeforeRevoke Decimal? @db.Decimal(10, 2) // what "Undo revoke" puts back
+  held      Decimal @db.Decimal(10, 2) @default(0) // rupees set aside in active vouchers: not spendable, not "used". Redeemable = allowance - used - held
 
   transactions BenefitTransaction[]
+  vouchers     Voucher[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -146,12 +149,46 @@ model BenefitTransaction {
 
   idempotencyKey String @unique // client-generated, prevents duplicate submission on retry
 
+  // Set when the cashier applied a voucher to a bill: this row is that voucher's use (amount = the
+  // voucher's full value, billNo/outletName = the bill). Not unique: a rejected use is voided and the
+  // voucher goes back to active, so one voucher can have a void row and a later confirmed one.
+  voucherId String?
+  voucher   Voucher? @relation(fields: [voucherId], references: [id])
+
   createdAt DateTime @default(now())
 
   reconciliationCodes ReconciliationCode[]
 
   @@index([employeeId, occurredAt])
   @@index([periodId])
+  @@index([voucherId])
+}
+
+// An employee sets part of their redeemable balance aside as a voucher (multiples of
+// Rs 500) and shares its 6-digit code; whoever holds the code can use it at the till.
+// While active, the amount sits in BenefitPeriod.held. Revoking returns it. A voucher
+// that is still active when its month ends is "expired" (worked out from periodKey,
+// not stored) - balances never carry over, so the held amount just disappears with the period.
+model Voucher {
+  id         String   @id @default(uuid())
+  code       String // 6 digits, what the cashier types
+  periodKey  String // "YYYY-MM" of the month it was created in; the code is unique within a month
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id])
+  periodId   String
+  period     BenefitPeriod @relation(fields: [periodId], references: [id])
+
+  amount    Decimal   @db.Decimal(10, 2)
+  status    String    @default("active") // active | used | revoked   (expired is derived)
+  usedAt    DateTime?
+  revokedAt DateTime? // when the employee (or an admin's "Revoke balance") revoked it
+
+  transactions BenefitTransaction[] // its use at the till (see BenefitTransaction.voucherId)
+
+  createdAt DateTime @default(now())
+
+  @@unique([code, periodKey])
+  @@index([employeeId, createdAt])
 }
 
 // A short, human-typeable reference code for the Digitory hand-off flow.

@@ -150,21 +150,24 @@ adminRouter.post("/employees/:employeeCode/revoke-balance", async (req, res) => 
 
   const period = await getOrCreatePeriod(prisma, employee.id);
   const revoked = roundMoney(Math.max(0, effectiveAllowance(Number(period.allowance), employee.lastWorkingDay, period.year, period.month) - Number(period.used)));
-  const [, sessions] = await prisma.$transaction([
+  const [, vouchers, sessions] = await prisma.$transaction([
     prisma.benefitPeriod.update({
       where: { id: period.id },
       data: {
         allowance: period.used,
+        held: 0, // their active vouchers die with the revoke (next statement), so nothing stays set aside
         revokedAt: new Date(),
         // Revoking again while already at 0 must not overwrite the real allowance with "used".
         allowanceBeforeRevoke:
           Number(period.allowance) > Number(period.used) || period.allowanceBeforeRevoke == null ? period.allowance : period.allowanceBeforeRevoke,
       },
     }),
+    // A guest holding a code must not be able to spend on someone who was just cut off.
+    prisma.voucher.updateMany({ where: { periodId: period.id, status: "active" }, data: { status: "revoked", revokedAt: new Date() } }),
     prisma.session.updateMany({ where: { employeeId: employee.id, revokedAt: null }, data: { revokedAt: new Date() } }),
   ]);
-  console.log(`[admin] revoked balance of ${revoked} for ${employee.employeeCode} (${period.year}-${period.month}), signed out ${sessions.count} session(s)`);
-  setLog(res, { detail: { revoked, signedOut: sessions.count } });
+  console.log(`[admin] revoked balance of ${revoked} for ${employee.employeeCode} (${period.year}-${period.month}), signed out ${sessions.count} session(s), cancelled ${vouchers.count} voucher(s)`);
+  setLog(res, { detail: { revoked, signedOut: sessions.count, vouchersCancelled: vouchers.count } });
   res.json({ employeeCode: employee.employeeCode, revoked, remaining: 0, signedOut: sessions.count });
 });
 

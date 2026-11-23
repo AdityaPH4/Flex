@@ -9,6 +9,8 @@ import { roundMoney } from "../lib/money";
 import { startOfDayIST } from "../lib/istDay";
 import { requireCashier } from "../middleware/cashierAuth";
 import { setLog } from "../lib/eventLog";
+import { redeemVoucher } from "../lib/voucher";
+import type { Prisma } from "@prisma/client";
 
 // The till-side screen (backend/public/cashier). It shows each bill the moment
 // an employee pays (part of) it from their phone, with every payer's OTP, so the
@@ -97,6 +99,29 @@ cashierRouter.get("/outlets", requireCashier, (_req, res) => {
   res.json({ outlets: OUTLET_NAMES });
 });
 
+type PayerRow = Prisma.BenefitTransactionGetPayload<{
+  include: { employee: { select: { name: true; employeeCode: true } }; reconciliationCodes: true };
+}>;
+
+// One line on a bill's card: an employee's payment, or a voucher applied to the bill
+// (`voucher: true`, the name and ID are the voucher owner's).
+const payerOf = (t: PayerRow) => {
+  const allowanceAmount = Number(t.amount);
+  const cashAmount = t.cashAmount != null ? Number(t.cashAmount) : 0;
+  return {
+    id: t.id,
+    employeeName: t.employee.name,
+    employeeCode: t.employee.employeeCode,
+    voucher: !!t.voucherId,
+    code: t.reconciliationCodes[0]?.code ?? null,
+    allowanceAmount,
+    cashAmount,
+    totalAmount: roundMoney(allowanceAmount + cashAmount),
+    accepted: !!t.acceptedAt,
+    createdAt: t.createdAt.toISOString(),
+  };
+};
+
 const paymentsQuerySchema = z.object({
   outlet: z.string().trim().min(1).max(120).optional(),
   since: z.string().datetime().optional(),
@@ -176,21 +201,7 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
 
   const payments = [...bills.entries()]
     .map(([id, list]) => {
-      const payers = list.map((t) => {
-        const allowanceAmount = Number(t.amount);
-        const cashAmount = t.cashAmount != null ? Number(t.cashAmount) : 0;
-        return {
-          id: t.id,
-          employeeName: t.employee.name,
-          employeeCode: t.employee.employeeCode,
-          code: t.reconciliationCodes[0]?.code ?? null,
-          allowanceAmount,
-          cashAmount,
-          totalAmount: roundMoney(allowanceAmount + cashAmount),
-          accepted: !!t.acceptedAt,
-          createdAt: t.createdAt.toISOString(),
-        };
-      });
+      const payers = list.map(payerOf);
       const sum = (f: (p: (typeof payers)[number]) => number) => roundMoney(payers.reduce((n, p) => n + f(p), 0));
       return {
         id,
@@ -245,15 +256,60 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
       data: { status: "void", voidedAt: new Date() },
     });
     if (voided.count === 0) return "already_rejected" as const;
-    await tx.$executeRaw`
-      UPDATE "BenefitPeriod" SET used = GREATEST(used - ${t.amount}, 0), "updatedAt" = now() WHERE id = ${t.periodId}
-    `;
+    if (t.voucherId) {
+      // A voucher line: the voucher goes back to its owner unused, and its amount goes back to
+      // "held" (not to redeemable - it is an active voucher again).
+      await tx.voucher.update({ where: { id: t.voucherId }, data: { status: "active", usedAt: null } });
+      await tx.$executeRaw`
+        UPDATE "BenefitPeriod" SET used = GREATEST(used - ${t.amount}, 0), held = held + ${t.amount}, "updatedAt" = now() WHERE id = ${t.periodId}
+      `;
+    } else {
+      await tx.$executeRaw`
+        UPDATE "BenefitPeriod" SET used = GREATEST(used - ${t.amount}, 0), "updatedAt" = now() WHERE id = ${t.periodId}
+      `;
+    }
     console.log(`[cashier] rejected payment ${t.id} (bill ${t.billNo}, ${t.amount})`);
     return "rejected" as const;
   });
   if (outcome === "not_found") return res.status(404).json({ error: "payment_not_found" });
   if (outcome === "already_accepted") return res.status(409).json({ error: "already_accepted" });
   res.json({ status: outcome });
+});
+
+// The cashier applies a voucher to a bill already on the screen: the voucher's full value
+// becomes one more line on that bill's card (so the card's total goes up by it) and the
+// voucher is used up. Undo = "Reject" on that line, which gives the voucher back (until the
+// bill is accepted). Answers with the new line so the screen can show the new total at once.
+const applyVoucherSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/),
+  billNo: z.string().trim().min(1).max(64),
+  outlet: z.string().trim().min(1).max(120).nullable(),
+});
+
+cashierRouter.post("/vouchers/apply", requireCashier, async (req, res) => {
+  const parsed = applyVoucherSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  const { code, billNo, outlet } = parsed.data;
+
+  // Only onto a bill someone has paid (that is the card the cashier is looking at).
+  const onBill = await prisma.benefitTransaction.findFirst({
+    where: { status: "confirmed", billNo, outletName: outlet, createdAt: { gt: new Date(Date.now() - BILL_LOOKBACK_MS) } },
+    select: { id: true },
+  });
+  if (!onBill) return res.status(404).json({ error: "bill_not_found" });
+
+  const result = await redeemVoucher(code, { billNo, outletName: outlet });
+  if ("error" in result) {
+    setLog(res, { detail: { billNo } });
+    return res.status(result.error === "voucher_not_found" ? 404 : 409).json({ error: result.error });
+  }
+  const row = await prisma.benefitTransaction.findUniqueOrThrow({
+    where: { id: result.txnId },
+    include: { employee: { select: { name: true, employeeCode: true } }, reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 } },
+  });
+  setLog(res, { detail: { billNo, voucherId: row.voucherId, amount: Number(row.amount), wallet: row.employee.employeeCode } });
+  console.log(`[cashier] voucher ${row.voucherId} applied to bill ${billNo} (${row.amount})`);
+  res.json({ payment: payerOf(row) });
 });
 
 // The cashier accepts a whole bill (every payer on the card) after a confirmation
@@ -313,6 +369,7 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
       code: t.reconciliationCodes[0]?.code ?? null,
       employeeName: t.employee.name,
       employeeCode: t.employee.employeeCode,
+      voucher: !!t.voucherId,
       outlet: t.outletName,
       billNo: t.billNo,
       allowanceAmount,

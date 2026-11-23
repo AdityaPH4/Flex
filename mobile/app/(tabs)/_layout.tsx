@@ -1,7 +1,7 @@
 import React from "react";
 import { View, Pressable, StyleSheet } from "react-native";
 import { Redirect, Tabs, useRouter } from "expo-router";
-import { Home, History, Plus } from "lucide-react-native";
+import { Home, History, Plus, Ticket } from "lucide-react-native";
 import { useAuth } from "@/auth/AuthContext";
 import { colors, radii, shadows } from "@/theme/tokens";
 
@@ -46,6 +46,10 @@ export default function TabsLayout() {
         options={{ title: "Home", tabBarIcon: ({ color, size }) => <Home color={color} size={size} /> }}
       />
       <Tabs.Screen
+        name="vouchers"
+        options={{ title: "Vouchers", tabBarIcon: ({ color, size }) => <Ticket color={color} size={size} /> }}
+      />
+      <Tabs.Screen
         name="record-action"
         options={{
           title: "",
@@ -60,7 +64,12 @@ export default function TabsLayout() {
       />
       <Tabs.Screen
         name="history"
-        options={{ title: "History", tabBarIcon: ({ color, size }) => <History color={color} size={size} /> }}
+        options={{
+          title: "History",
+          tabBarIcon: ({ color, size }) => <History color={color} size={size} />,
+          // Two tabs sit left of the centre "+" and one right of it: a double-width slot here keeps the "+" exactly centred.
+          tabBarItemStyle: { flex: 2 },
+        }}
       />
     </Tabs>
   );

@@ -99,6 +99,7 @@ export default function RecordBenefitScreen() {
   const [checkingBalance, setCheckingBalance] = useState(true);
   const [allowanceExhausted, setAllowanceExhausted] = useState(false);
   const [walletEnded, setWalletEnded] = useState(false); // valid-to day over: "contact HR", not "used up"
+  const [allHeld, setAllHeld] = useState(false); // nothing redeemable only because it's set aside in vouchers
 
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +108,7 @@ export default function RecordBenefitScreen() {
         const balance = await api.currentBalance();
         if (!cancelled && balance.remaining <= 0) {
           setWalletEnded(!!balance.ended);
+          setAllHeld(!balance.ended && (balance.held ?? 0) > 0);
           setAllowanceExhausted(true);
         }
       } catch {
@@ -496,8 +498,14 @@ export default function RecordBenefitScreen() {
 
         <ConfirmDialog
           visible={allowanceExhausted}
-          title={walletEnded ? "No balance detected" : "Allowance Used Up"}
-          message={walletEnded ? "Please contact HR" : "Your allowance for this month is over."}
+          title={walletEnded ? "No balance detected" : allHeld ? "Balance Held in Vouchers" : "Allowance Used Up"}
+          message={
+            walletEnded
+              ? "Please contact HR"
+              : allHeld
+                ? "The rest of your balance is set aside in vouchers. Revoke an unused voucher to pay with it."
+                : "Your allowance for this month is over."
+          }
           actions={[{ label: "OK", onPress: () => router.back() }]}
         />
 

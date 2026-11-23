@@ -302,6 +302,45 @@ passwords lock password sign-in for 8 hours; Google sign-in lifts the lock.
 Source: `backend/src/routes/admin.ts` (API) and `backend/public/admin/`
 (the actual page - plain HTML/CSS/JS, no build step, no framework).
 
+## Vouchers
+
+An employee can set part of their redeemable balance aside as a **voucher**
+(multiples of ₹500) and share its 6-digit code on WhatsApp with anyone. The app's
+**Vouchers** tab does this: create, list (active / used / revoked / expired),
+share, copy, revoke.
+
+- **Held money.** `BenefitPeriod.held` is the sum of the employee's active vouchers.
+  Redeemable = allowance - used - held, and the till-payment check in
+  `backend/src/lib/spend.ts` is still ONE atomic UPDATE (`used + held + amount <=
+  LEAST(allowance, cap)`), so a voucher and a payment can't spend the same rupees.
+  `GET /api/me/benefits/current` therefore returns `remaining` = redeemable plus a
+  separate `held`. The admin dashboard's remaining is allowance - used, i.e. the total of the two.
+- **Expiry.** Nothing is stored: an active voucher from an earlier month is shown as
+  `expired` (balances never carry over, so the held amount disappears with its period).
+- **Admin "Revoke balance"** cancels the employee's active vouchers and clears `held`,
+  so a code already shared can't spend on someone who was cut off.
+- **WhatsApp.** The app opens `https://wa.me/?text=...` with the message filled in; the
+  employee picks the recipient. Nothing is sent by our backend.
+- **At the till.** On a bill's card on the cashier screen, **Apply voucher** asks for
+  the 6-digit code (`POST /api/cashier/vouchers/apply`, body `{ code, billNo, outlet }`).
+  The voucher is used **in full**, whatever the bill is: its amount moves from the
+  owner's `held` to `used`, and the use is recorded as a normal `BenefitTransaction` on
+  that bill (`voucherId` set, owner's wallet, its own OTP). So it appears as one more
+  line on the card, the card's total goes up by the voucher's value, and Accept /
+  Reject / All Transactions / the owner's history need no special cases. The first of
+  two tills to submit a code wins (the `active -> used` flip). Errors: `voucher_not_found`
+  (404), `voucher_used`, `voucher_revoked`, `voucher_expired`, `voucher_not_valid` (the
+  owner is deactivated or their wallet ended) (409), `bill_not_found` (404: nobody has
+  paid that bill in the last 12 hours). **Undo** = "Reject" on the voucher line, before
+  Accept: the voucher goes back to active and its amount back to `held`.
+- **Not built yet:** applying a voucher to a bill nobody has paid yet (a guest paying
+  the whole bill with a voucher - the endpoint takes any bill number, only the screen
+  has no way to start a card), the reconcile treatment of vouchers (the ledger amount can
+  differ from the voucher's, the difference being lost) and an admin view.
+
+Source: `backend/src/lib/voucher.ts`, the voucher routes in `backend/src/routes/me.ts`,
+`mobile/app/(tabs)/vouchers.tsx`.
+
 ## Cashier screen
 
 A screen meant to stay open on a tablet at the till. When an employee pays
@@ -360,6 +399,11 @@ with that bill's details filled in. After a reload the board still shows everyth
 last 10 minutes that wasn't cleared; it just doesn't beep again for payments
 older than two minutes.
 
+**Apply voucher.** Each card has Reject / Apply voucher / Accept. Apply voucher opens a
+box for the 6-digit code; on success the card immediately shows the new total and a
+"Voucher · <owner>" line with its OTP (typed into Digitory like any payer's). See
+"Vouchers" below for the rules.
+
 Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 (plain HTML/CSS/JS, no build step).
 
@@ -370,9 +414,12 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | POST | `/auth/google/verify` | - | Verify a Google ID token, get a session token (login) |
 | POST | `/auth/logout` | employee | Revoke the current session |
 | GET | `/api/me` | employee | Own profile |
-| GET | `/api/me/benefits/current` | employee | Current month allowance/used/remaining |
+| GET | `/api/me/benefits/current` | employee | Current month allowance/used/held/remaining (`remaining` = redeemable: allowance - used - held) |
 | GET | `/api/me/benefits/transactions` | employee | Paginated transaction history |
 | POST | `/api/me/benefits/transactions` | employee | Self-record a benefit spend (balance-enforced) |
+| GET | `/api/me/benefits/vouchers` | employee | The employee's own vouchers, newest first, with state active / used / revoked / expired |
+| POST | `/api/me/benefits/vouchers` | employee | Set `amount` (a multiple of ₹500, up to the redeemable balance) aside as a voucher with a 6-digit code (`409 insufficient_balance` otherwise) |
+| POST | `/api/me/benefits/vouchers/:id/revoke` | employee | Revoke an unused voucher from this month; the amount returns to redeemable (`409 voucher_not_active` / `voucher_expired`) |
 | POST | `/api/admin/login` | - | Admin login (shared password) |
 | GET | `/api/admin/overview` | admin | Aggregate stats across all employees |
 | GET | `/api/admin/employees` | admin | Every active employee's current balance (allowance already prorated for someone leaving this month) |
@@ -386,8 +433,9 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | GET | `/api/cashier/outlets` | cashier | The outlets a till can be set to |
 | GET | `/api/cashier/payments` | cashier | Bills paid in the last 10 minutes, one entry per bill with all its payers - the live board (`outlet`, `since`, `limit`) |
 | GET | `/api/cashier/transactions` | cashier | Every confirmed payment since midnight IST, newest first (`outlet`) |
+| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill on the board: `{ code, billNo, outlet }`; uses it in full and adds it as a line on the bill; returns `{ payment }` (the new line) |
 | POST | `/api/cashier/payments/accept` | cashier | Accept a bill: `{ ids: [...] }` = every payer on the card; sets `acceptedAt` so their apps show the success tick |
-| POST | `/api/cashier/payments/:id/reject` | cashier | Void one payer's payment and return the amount to their balance; 409 `already_accepted` once accepted |
+| POST | `/api/cashier/payments/:id/reject` | cashier | Void one payer's payment and return the amount to their balance (a voucher line: the voucher goes back to active, the amount back to `held`); 409 `already_accepted` once accepted |
 
 "employee" auth = `Authorization: Bearer <employee session token>`.
 "admin" auth = `Authorization: Bearer <admin token>` (from `/api/admin/login`) -

@@ -8,6 +8,7 @@ import { getOrCreatePeriod } from "../lib/period";
 import { recordBenefitSpend, InsufficientBalanceError, WalletNotValidError, EmployeeInactiveError } from "../lib/spend";
 import { roundMoney } from "../lib/money";
 import { effectiveAllowance, walletEnded } from "../lib/lastDay";
+import { createVoucher, revokeVoucher, voucherView, VOUCHER_STEP } from "../lib/voucher";
 import { setLog } from "../lib/eventLog";
 import type { Prisma } from "@prisma/client";
 
@@ -55,6 +56,7 @@ meRouter.get("/benefits/current", async (req: AuthedRequest, res) => {
     select: { walletValidFrom: true, walletValidTo: true, lastWorkingDay: true },
   });
   const used = Number(period.used);
+  const held = Number(period.held);
   const allowance = effectiveAllowance(Number(period.allowance), lastWorkingDay, period.year, period.month, used);
   const ended = walletEnded(walletValidTo, lastWorkingDay);
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null); // YYYY-MM-DD, same as the admin export
@@ -65,7 +67,8 @@ meRouter.get("/benefits/current", async (req: AuthedRequest, res) => {
     month: period.month,
     allowance,
     used,
-    remaining: ended ? 0 : Math.max(0, roundMoney(allowance - used)),
+    held, // set aside in active vouchers
+    remaining: ended ? 0 : Math.max(0, roundMoney(allowance - used - held)), // redeemable
     validFrom: day(walletValidFrom),
     validTo,
     ended, // the app shows "No balance detected / Please contact HR" instead of the wallet
@@ -182,6 +185,7 @@ meRouter.post("/benefits/transactions", async (req: AuthedRequest, res) => {
     const period = await getOrCreatePeriod(prisma, req.auth!.employeeId, txn.occurredAt);
     const lwd = (await prisma.employee.findUniqueOrThrow({ where: { id: req.auth!.employeeId }, select: { lastWorkingDay: true } })).lastWorkingDay;
     const used = Number(period.used);
+    const held = Number(period.held);
     const allowance = effectiveAllowance(Number(period.allowance), lwd, period.year, period.month, used);
     res.status(201).json({
       transaction: {
@@ -192,7 +196,8 @@ meRouter.post("/benefits/transactions", async (req: AuthedRequest, res) => {
       balance: {
         allowance,
         used,
-        remaining: Math.max(0, roundMoney(allowance - used)),
+        held,
+        remaining: Math.max(0, roundMoney(allowance - used - held)),
       },
     });
   } catch (err) {
@@ -210,6 +215,56 @@ meRouter.post("/benefits/transactions", async (req: AuthedRequest, res) => {
     }
     throw err;
   }
+});
+
+// ---------- vouchers ----------
+// Part of the redeemable balance, set aside under a 6-digit code someone else can use
+// at the till (lib/voucher.ts). The employee creates, lists and revokes their own here.
+
+const createVoucherSchema = z.object({
+  amount: z
+    .number()
+    .int()
+    .positive()
+    .max(MAX_SANE_AMOUNT)
+    .refine((n) => n % VOUCHER_STEP === 0, `amount must be a multiple of ${VOUCHER_STEP}`),
+});
+
+meRouter.get("/benefits/vouchers", async (req: AuthedRequest, res) => {
+  const rows = await prisma.voucher.findMany({
+    where: { employeeId: req.auth!.employeeId },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  res.set("Cache-Control", "no-store");
+  res.json({ vouchers: rows.map(voucherView) });
+});
+
+meRouter.post("/benefits/vouchers", async (req: AuthedRequest, res) => {
+  const parsed = createVoucherSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() });
+  }
+  try {
+    const voucher = await createVoucher(req.auth!.employeeId, parsed.data.amount);
+    setLog(res, { detail: { voucherId: voucher.id, amount: parsed.data.amount } });
+    res.status(201).json({ voucher: voucherView(voucher) });
+  } catch (err) {
+    // Same answers (and codes) as a till payment, so the app's existing handling reads the same way.
+    if (err instanceof InsufficientBalanceError) return res.status(409).json({ error: "insufficient_balance" });
+    if (err instanceof WalletNotValidError) return res.status(403).json({ error: "wallet_not_valid" });
+    if (err instanceof EmployeeInactiveError) return res.status(401).json({ error: "employee_inactive" });
+    throw err;
+  }
+});
+
+meRouter.post("/benefits/vouchers/:id/revoke", async (req: AuthedRequest, res) => {
+  const outcome = await revokeVoucher(req.auth!.employeeId, req.params.id);
+  if (outcome === "not_found") return res.status(404).json({ error: "voucher_not_found" });
+  if (outcome === "expired") return res.status(409).json({ error: "voucher_expired" });
+  if (outcome === "not_active") return res.status(409).json({ error: "voucher_not_active" });
+  const voucher = await prisma.voucher.findUniqueOrThrow({ where: { id: req.params.id } });
+  res.json({ voucher: voucherView(voucher) });
 });
 
 const reconciliationCodeSchema = z.object({

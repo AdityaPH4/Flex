@@ -122,6 +122,23 @@ and things to be careful not to break.
    they get real documentation from Digitory, update the candidate lists
    rather than assuming the column names are fixed.
 
+8. **Vouchers (started 2026-11-19; employee side and cashier "Apply voucher" built).**
+   An employee sets part of their redeemable balance aside as a voucher
+   (multiples of Rs 500, 6-digit code, shared on WhatsApp via a `wa.me` link).
+   `BenefitPeriod.held` = sum of active vouchers; **`GET /api/me/benefits/current`'s
+   `remaining` now means REDEEMABLE (allowance - used - held)** and a separate
+   `held` is returned, while the admin's remaining stays allowance - used (the
+   total of both). The till-payment check in `spend.ts` includes `held` and is
+   still one atomic UPDATE (see item 3). Admin "Revoke balance" cancels the
+   employee's active vouchers (chosen default, not yet confirmed by the person).
+   Expiry is derived from `Voucher.periodKey`, not stored. At the till the cashier
+   uses "Apply voucher" on a bill's card: the voucher is used in full and becomes a
+   `BenefitTransaction` (`voucherId` set, the owner's wallet) on that bill, so it is
+   one more payer line and the card total rises by it; "Reject" on that line undoes
+   it. Still to build: a way to start a card from a voucher alone (guest paying a
+   whole bill), what reconcile does with a voucher (the unused difference is lost,
+   so the ledger amount can differ), and the admin side. Details: README "Vouchers".
+
 ## Testing-only tool (remove before real production use)
 
 - Admin "Update balance" tab + `POST /api/admin/test/update-balance`: upload an
