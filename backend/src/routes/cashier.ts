@@ -105,22 +105,19 @@ type PayerRow = Prisma.BenefitTransactionGetPayload<{
 
 // One line on a bill's card: an employee's payment, or a voucher applied to the bill
 // (`voucher: true`, the name and ID are the voucher owner's).
-const payerOf = (t: PayerRow) => {
-  const allowanceAmount = Number(t.amount);
-  const cashAmount = t.cashAmount != null ? Number(t.cashAmount) : 0;
-  return {
-    id: t.id,
-    employeeName: t.employee.name,
-    employeeCode: t.employee.employeeCode,
-    voucher: !!t.voucherId,
-    code: t.reconciliationCodes[0]?.code ?? null,
-    allowanceAmount,
-    cashAmount,
-    totalAmount: roundMoney(allowanceAmount + cashAmount),
-    accepted: !!t.acceptedAt,
-    createdAt: t.createdAt.toISOString(),
-  };
-};
+// `amount` is what the employee redeems from their allowance - their own choice. The rest of
+// the bill (cash, card, ...) is the cashier's business outside this system, so no cash figure
+// is sent or shown (an old payment's `cashAmount` column is simply ignored).
+const payerOf = (t: PayerRow) => ({
+  id: t.id,
+  employeeName: t.employee.name,
+  employeeCode: t.employee.employeeCode,
+  voucher: !!t.voucherId,
+  code: t.reconciliationCodes[0]?.code ?? null,
+  amount: Number(t.amount),
+  accepted: !!t.acceptedAt,
+  createdAt: t.createdAt.toISOString(),
+});
 
 const paymentsQuerySchema = z.object({
   outlet: z.string().trim().min(1).max(120).optional(),
@@ -202,14 +199,11 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
   const payments = [...bills.entries()]
     .map(([id, list]) => {
       const payers = list.map(payerOf);
-      const sum = (f: (p: (typeof payers)[number]) => number) => roundMoney(payers.reduce((n, p) => n + f(p), 0));
       return {
         id,
         billNo: list[0].billNo,
         outlet: list[0].outletName,
-        allowanceAmount: sum((p) => p.allowanceAmount),
-        cashAmount: sum((p) => p.cashAmount),
-        totalAmount: sum((p) => p.totalAmount),
+        amount: roundMoney(payers.reduce((n, p) => n + p.amount, 0)),
         createdAt: payers[0].createdAt, // first payer
         lastAt: payers[payers.length - 1].createdAt, // latest payer: what the 10 minutes run from
         payments: payers,
@@ -276,13 +270,14 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
   res.json({ status: outcome });
 });
 
-// The cashier applies a voucher to a bill already on the screen: the voucher's full value
-// becomes one more line on that bill's card (so the card's total goes up by it) and the
-// voucher is used up. Undo = "Reject" on that line, which gives the voucher back (until the
-// bill is accepted). Answers with the new line so the screen can show the new total at once.
+// The cashier applies a voucher to a bill: the voucher's full value becomes one more line on
+// that bill's card (a card of its own if nobody else has paid the bill - a guest paying with
+// a voucher) and the voucher is used up; the cashier collects the rest of the bill outside
+// this system. Undo = "Reject" on that line, which gives the voucher back (until the bill is
+// accepted). Answers with the new line so the screen can show it at once.
 const applyVoucherSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/),
-  billNo: z.string().trim().min(1).max(64),
+  billNo: z.string().trim().regex(/^\d{8}$/), // same rule as an employee's payment (routes/me.ts)
   outlet: z.string().trim().min(1).max(120).nullable(),
 });
 
@@ -290,13 +285,6 @@ cashierRouter.post("/vouchers/apply", requireCashier, async (req, res) => {
   const parsed = applyVoucherSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
   const { code, billNo, outlet } = parsed.data;
-
-  // Only onto a bill someone has paid (that is the card the cashier is looking at).
-  const onBill = await prisma.benefitTransaction.findFirst({
-    where: { status: "confirmed", billNo, outletName: outlet, createdAt: { gt: new Date(Date.now() - BILL_LOOKBACK_MS) } },
-    select: { id: true },
-  });
-  if (!onBill) return res.status(404).json({ error: "bill_not_found" });
 
   const result = await redeemVoucher(code, { billNo, outletName: outlet });
   if ("error" in result) {
@@ -362,8 +350,6 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
 
   const truncated = rows.length > MAX_TRANSACTIONS;
   const transactions = rows.slice(0, MAX_TRANSACTIONS).map((t) => {
-    const allowanceAmount = Number(t.amount);
-    const cashAmount = t.cashAmount != null ? Number(t.cashAmount) : 0;
     return {
       id: t.id,
       code: t.reconciliationCodes[0]?.code ?? null,
@@ -372,9 +358,7 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
       voucher: !!t.voucherId,
       outlet: t.outletName,
       billNo: t.billNo,
-      allowanceAmount,
-      cashAmount,
-      totalAmount: roundMoney(allowanceAmount + cashAmount),
+      amount: Number(t.amount),
       createdAt: t.createdAt.toISOString(),
     };
   });

@@ -190,8 +190,10 @@ needing EAS at all.
   verified token (see `backend/src/middleware/auth.ts`). This part has
   nothing to do with Digitory.
 - **A payment is keyed by its bill number, and still gets an OTP.** An
-  employee enters the outlet, amount and a **mandatory bill number**, confirms,
-  and the payment is recorded against the bill number. The app then generates
+  employee enters the outlet, the **amount they choose to redeem** (up to their
+  redeemable balance - never the whole bill; the cashier collects the rest of the
+  bill outside this system, so there is no cash amount in the flow any more) and a
+  **mandatory bill number**, confirms, and the payment is recorded against the bill number. The app then generates
   a 6-digit OTP for it (`POST /api/me/benefits/reconciliation-code`, unique
   within the calendar month - see `periodKey` on `ReconciliationCode`) and
   shows it; the cashier types it into Digitory. Our backend never calls
@@ -201,8 +203,9 @@ needing EAS at all.
   separate payment, with its own OTP, sharing one bill number.
 - **The cashier screen shows one card per bill.** A screen at the till
   (`/cashier`, see "Cashier screen" below) shows each bill as soon as someone
-  pays (part of) it: the bill number, the bill's total across everyone who
-  paid, each payer's share and OTP, and any cash to collect. When a second or
+  pays (part of) it: the bill number, the amount redeemed across everyone who
+  paid, and each payer's amount and OTP (no cash figure: the cashier works out
+  the rest of the bill themselves). When a second or
   third person pays the same bill, the same card updates (and an OTP that
   arrives a moment after its payment fills in on the same card). It keeps each
   bill on its live board for 10 minutes and has an "All Transactions" tab for
@@ -322,20 +325,21 @@ share, copy, revoke.
 - **WhatsApp.** The app opens `https://wa.me/?text=...` with the message filled in; the
   employee picks the recipient. Nothing is sent by our backend.
 - **At the till.** On a bill's card on the cashier screen, **Apply voucher** asks for
-  the 6-digit code (`POST /api/cashier/vouchers/apply`, body `{ code, billNo, outlet }`).
+  the 6-digit code; the **Voucher** button in the top bar asks for an 8-digit bill number
+  too, and starts a card of its own when nobody has paid that bill (a guest paying with a
+  voucher; hidden while the screen is on "All outlets"). Both call
+  `POST /api/cashier/vouchers/apply`, body `{ code, billNo, outlet }`.
   The voucher is used **in full**, whatever the bill is: its amount moves from the
   owner's `held` to `used`, and the use is recorded as a normal `BenefitTransaction` on
   that bill (`voucherId` set, owner's wallet, its own OTP). So it appears as one more
-  line on the card, the card's total goes up by the voucher's value, and Accept /
+  line on the card, the card's amount goes up by the voucher's value (the cashier collects
+  the rest of the bill outside the system), and Accept /
   Reject / All Transactions / the owner's history need no special cases. The first of
   two tills to submit a code wins (the `active -> used` flip). Errors: `voucher_not_found`
   (404), `voucher_used`, `voucher_revoked`, `voucher_expired`, `voucher_not_valid` (the
-  owner is deactivated or their wallet ended) (409), `bill_not_found` (404: nobody has
-  paid that bill in the last 12 hours). **Undo** = "Reject" on the voucher line, before
+  owner is deactivated or their wallet ended) (409). **Undo** = "Reject" on the voucher line, before
   Accept: the voucher goes back to active and its amount back to `held`.
-- **Not built yet:** applying a voucher to a bill nobody has paid yet (a guest paying
-  the whole bill with a voucher - the endpoint takes any bill number, only the screen
-  has no way to start a card), the reconcile treatment of vouchers (the ledger amount can
+- **Not built yet:** the reconcile treatment of vouchers (the ledger amount can
   differ from the voucher's, the difference being lost) and an admin view.
 
 Source: `backend/src/lib/voucher.ts`, the voucher routes in `backend/src/routes/me.ts`,
@@ -344,11 +348,12 @@ Source: `backend/src/lib/voucher.ts`, the voucher routes in `backend/src/routes/
 ## Cashier screen
 
 A screen meant to stay open on a tablet at the till. When an employee pays
-(part of) a bill, the screen shows one card for that **bill number**: the bill's
-**total**, each payer's **name, ID, share and OTP**, the **outlet**, and how
-much **cash to collect** (if anyone's share was split). When more employees pay
+(part of) a bill, the screen shows one card for that **bill number**: the
+**amount redeemed** in total, each payer's **name, ID, amount and OTP**, and the
+**outlet**. Each employee chooses how much to redeem; the cashier collects the rest
+of the bill outside the system, so no cash figure is shown. When more employees pay
 the same bill, the same card updates with the new total and payer. The cashier
-checks the amounts against the bill and types the OTPs into Digitory.
+types the OTPs into Digitory.
 
 **URL:** `https://<server>/cashier/` (served by the backend, same as `/admin`).
 
@@ -399,8 +404,9 @@ with that bill's details filled in. After a reload the board still shows everyth
 last 10 minutes that wasn't cleared; it just doesn't beep again for payments
 older than two minutes.
 
-**Apply voucher.** Each card has Reject / Apply voucher / Accept. Apply voucher opens a
-box for the 6-digit code; on success the card immediately shows the new total and a
+**Apply voucher.** Each card has Reject / Apply voucher / Accept, and the top bar has a
+Voucher button. Apply voucher opens a box for the 6-digit code (the top-bar one also asks
+for the bill number); on success the card immediately shows the new amount and a
 "Voucher · <owner>" line with its OTP (typed into Digitory like any payer's). See
 "Vouchers" below for the rules.
 
@@ -433,7 +439,7 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | GET | `/api/cashier/outlets` | cashier | The outlets a till can be set to |
 | GET | `/api/cashier/payments` | cashier | Bills paid in the last 10 minutes, one entry per bill with all its payers - the live board (`outlet`, `since`, `limit`) |
 | GET | `/api/cashier/transactions` | cashier | Every confirmed payment since midnight IST, newest first (`outlet`) |
-| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill on the board: `{ code, billNo, outlet }`; uses it in full and adds it as a line on the bill; returns `{ payment }` (the new line) |
+| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill (8-digit `billNo`; a card of its own if nobody paid it): `{ code, billNo, outlet }`; uses it in full and adds it as a line on the bill; returns `{ payment }` (the new line) |
 | POST | `/api/cashier/payments/accept` | cashier | Accept a bill: `{ ids: [...] }` = every payer on the card; sets `acceptedAt` so their apps show the success tick |
 | POST | `/api/cashier/payments/:id/reject` | cashier | Void one payer's payment and return the amount to their balance (a voucher line: the voucher goes back to active, the amount back to `held`); 409 `already_accepted` once accepted |
 

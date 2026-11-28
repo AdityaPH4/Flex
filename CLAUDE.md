@@ -20,8 +20,8 @@ and things to be careful not to break.
 - `backend/public/cashier/` — the till-side **cashier screen**, same approach
   (static page at `/cashier`, API in `backend/src/routes/cashier.ts`). It
   shows each BILL as one card (every employee who paid part of that bill with
-  their OTP, the bill total, any cash to collect) so the cashier can check the
-  amounts and type the OTPs into Digitory. Two
+  their OTP and the amount each redeemed - no cash figure, the cashier collects the
+  rest of the bill outside the system) so the cashier can type the OTPs into Digitory. Two
   tabs: a "Live payments" board (2x2, growing to 3x2/3x3/4x3 as bills arrive so nothing scrolls up to 12) that keeps each bill for 10 minutes, and
   "All Transactions" (today, IST day, searchable by name/employee code/bill
   no). Digitory is still updated by hand, but each payer has a "Reject" button
@@ -135,9 +135,20 @@ and things to be careful not to break.
    uses "Apply voucher" on a bill's card: the voucher is used in full and becomes a
    `BenefitTransaction` (`voucherId` set, the owner's wallet) on that bill, so it is
    one more payer line and the card total rises by it; "Reject" on that line undoes
-   it. Still to build: a way to start a card from a voucher alone (guest paying a
-   whole bill), what reconcile does with a voucher (the unused difference is lost,
-   so the ledger amount can differ), and the admin side. Details: README "Vouchers".
+   it. The top-bar "Voucher" button (bill number + code) starts a card from a voucher
+   alone (a guest paying with one). Still to build: what reconcile does with a
+   voucher (the unused difference is lost, so the ledger amount can differ), and the
+   admin side. Details: README "Vouchers".
+
+9. **The employee chooses how much to redeem; there is no cash amount any more
+   (2026-11-26).** The app's Add Payment form asks for "Amount to redeem" (up to
+   their redeemable balance, enforced in the form and atomically by the server);
+   the cashier collects the rest of the bill outside the system. The "Pay Remaining
+   by Cash" split is gone, the app no longer sends `cashAmount`, and the cashier
+   screen/API show ONE `amount` per payer and per bill (no cash bar, no
+   Allowance/Cash columns). The `cashAmount` column and the optional field on
+   `POST /api/me/benefits/transactions` are kept so old rows and old app copies
+   still work; the employee history still shows a cash note on old rows.
 
 ## Testing-only tool (remove before real production use)
 

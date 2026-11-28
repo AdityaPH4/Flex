@@ -5,9 +5,10 @@
  * recorded against the bill number they entered and the app generates a
  * 6-digit OTP for it. This screen asks the backend for bills about once a
  * second and shows each bill as ONE card - when several employees split one
- * bill, they all appear on the same card with the bill's total and each
- * payer's OTP - so the cashier can check the amounts against the bill, collect
- * any cash part and type the OTPs into Digitory.
+ * bill, they all appear on the same card with the total redeemed and each
+ * payer's OTP - so the cashier can type the OTPs into Digitory. Each employee
+ * chooses how much of their allowance to redeem; what is left of the bill is
+ * collected by the cashier outside this system, so no cash figure is shown.
  *
  * Two tabs:
  *   - Live payments: a board of the bills paid in the last 10 minutes, 2x2 and
@@ -18,9 +19,10 @@
  *   - All Transactions: every payment recorded today (the IST calendar day),
  *     one row per employee payment with its OTP, searchable by name, employee code or bill number.
  *
- * Three actions change a bill: "Reject" voids one payer, "Apply voucher" adds
- * a voucher's full value to the bill as one more line (the card's total goes up
- * by it; Reject on that line gives the voucher back), and "Accept" (after a
+ * Three actions change a bill: "Reject" voids one payer, "Apply voucher" (on a
+ * card, or "Voucher" in the top bar with a bill number, for a bill nobody has
+ * paid yet) adds a voucher's full value to the bill as one more line (the card's
+ * total goes up by it; Reject on that line gives the voucher back), and "Accept" (after a
  * confirmation) marks the whole bill accepted so each payer's phone shows the
  * success tick. The card is then hidden on this device (remembered in
  * localStorage). Nothing here verifies an OTP.
@@ -248,7 +250,7 @@
   // A bill's card is rebuilt when this changes: another payer, a new total, or an
   // OTP arriving (it exists a moment after the payment itself).
   const billSig = (b) =>
-    b.payments.length + "|" + b.totalAmount + "|" + b.payments.filter((p) => p.code).length + "|" + b.payments.filter((p) => p.accepted).length;
+    b.payments.length + "|" + b.amount + "|" + b.payments.filter((p) => p.code).length + "|" + b.payments.filter((p) => p.accepted).length;
   const isFresh = (b) => nowMs() - b.lastMs < FRESH_MS;
   // Accepted on ANY cashier screen (the server says so). If another person pays
   // the same bill afterwards, that new payer isn't accepted and the bill comes back.
@@ -257,7 +259,7 @@
   const onBoard = (b) => !accepted(b) && nowMs() - b.lastMs < state.windowMs;
 
   function buildAlert(b) {
-    const card = el("article", "alert" + (isFresh(b) ? " fresh" : "") + (b.cashAmount > 0 ? "" : " no-split"));
+    const card = el("article", "alert" + (isFresh(b) ? " fresh" : ""));
     card.dataset.id = b.id;
     card.dataset.sig = billSig(b);
     // The card is a size container (see styles.css); the padded column inside
@@ -271,7 +273,7 @@
     head.append(when);
     inner.append(head);
 
-    inner.append(el("div", "amount", rupees(b.totalAmount)));
+    inner.append(el("div", "amount", rupees(b.amount)));
 
     const billLine = el("div", "bill-line");
     billLine.append(el("strong", null, "Bill " + b.billNo), el("span", null, b.outlet || ""));
@@ -283,22 +285,13 @@
     const payers = el("div", "payers");
     for (const p of people) {
       const row = el("div", "payer");
-      const amount = el("span", "payer-amt", rupees(p.allowanceAmount));
-      if (p.cashAmount > 0) amount.append(el("span", "payer-cash", " + " + rupees(p.cashAmount) + " cash"));
+      const amount = el("span", "payer-amt", rupees(p.amount));
       row.append(el("span", "payer-name", payerName(p)), el("span", "payer-id", "ID " + p.employeeCode));
       if (p.code) row.append(el("span", "payer-code", formatCode(p.code)));
       row.append(amount);
       payers.append(row);
     }
     inner.append(payers);
-
-    if (b.cashAmount > 0) {
-      const bar = el("div", "cashbar");
-      bar.append(el("span", null, "Collect in cash"), el("strong", null, rupees(b.cashAmount)));
-      inner.append(bar);
-    } else {
-      inner.append(el("div", "nocash", "Paid fully from allowances. No cash to collect."));
-    }
 
     const foot = el("div", "foot");
     const reject = el("button", "btn danger", "Reject");
@@ -408,8 +401,7 @@
   function askAccept(b) {
     $("reject-title").textContent = "Accept this payment?";
     $("reject-text").textContent =
-      "Bill " + b.billNo + " · total " + rupees(b.totalAmount) +
-      (b.cashAmount > 0 ? " · collect " + rupees(b.cashAmount) + " in cash" : "") + ".";
+      "Bill " + b.billNo + " · " + rupees(b.amount) + " redeemed.";
     const box = $("reject-actions");
     box.textContent = "";
     const back = el("button", "btn ghost", "Cancel");
@@ -432,7 +424,7 @@
     const box = $("reject-actions");
     box.textContent = "";
     for (const p of b.payments) {
-      const pick = el("button", "btn ghost", payerName(p) + " · " + rupees(p.allowanceAmount));
+      const pick = el("button", "btn ghost", payerName(p) + " · " + rupees(p.amount));
       pick.type = "button";
       pick.addEventListener("click", () => confirmReject(b, p));
       box.append(pick);
@@ -448,7 +440,7 @@
   function confirmReject(b, p) {
     $("reject-title").textContent = "Reject this payment?";
     $("reject-text").textContent =
-      payerName(p) + " (ID " + p.employeeCode + ") · " + rupees(p.allowanceAmount) + " · Bill " + b.billNo + "." +
+      payerName(p) + " (ID " + p.employeeCode + ") · " + rupees(p.amount) + " · Bill " + b.billNo + "." +
       (p.voucher ? " The voucher goes back to its owner, unused." : "");
     const box = $("reject-actions");
     box.textContent = "";
@@ -487,9 +479,7 @@
     return {
       ...b,
       payments: list,
-      allowanceAmount: sum((x) => x.allowanceAmount),
-      cashAmount: sum((x) => x.cashAmount),
-      totalAmount: sum((x) => x.totalAmount),
+      amount: sum((x) => x.amount),
       lastMs: Math.max(...list.map((x) => Date.parse(x.createdAt))),
     };
   }
@@ -502,21 +492,29 @@
     voucher_revoked: "The owner cancelled that voucher.",
     voucher_expired: "That voucher has expired.",
     voucher_not_valid: "The voucher's owner can't spend any more, so it can't be used.",
-    bill_not_found: "That bill is no longer on the screen. Close this and look for it in All Transactions.",
   };
 
+  const BILL_DIGITS = 8; // same rule as the employee app and the server
+
+  // b = the bill's card (just the code is asked), or null from the top bar (the bill number too).
   function askVoucher(b) {
     $("reject-title").textContent = "Apply a voucher";
-    $("reject-text").textContent =
-      "Bill " + b.billNo + " is " + rupees(b.totalAmount) + " now. Type the voucher's 6-digit code; " +
-      "its full value is added to the bill.";
-    const input = el("input");
-    input.type = "text";
-    input.inputMode = "numeric";
-    input.autocomplete = "off";
-    input.placeholder = "000000";
-    input.setAttribute("aria-label", "Voucher code");
-    $("reject-extra").replaceChildren(input);
+    $("reject-text").textContent = b
+      ? "Bill " + b.billNo + " · " + rupees(b.amount) + " so far. Type the voucher's 6-digit code; its full value is added to the bill."
+      : "Type the bill number and the voucher's 6-digit code. The voucher's full value is added to that bill.";
+    const digits = (placeholder, label) => {
+      const input = el("input");
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.autocomplete = "off";
+      input.placeholder = placeholder;
+      input.setAttribute("aria-label", label);
+      return input;
+    };
+    const code = digits("000000", "Voucher code");
+    const bill = b ? null : digits(BILL_DIGITS + "-digit bill number", "Bill number");
+    if (bill) bill.className = "bill";
+    $("reject-extra").replaceChildren(...(bill ? [bill, code] : [code]));
 
     const box = $("reject-actions");
     box.textContent = "";
@@ -526,30 +524,37 @@
     const go = el("button", "btn primary", "Apply voucher");
     go.type = "button";
     go.disabled = true;
-    go.addEventListener("click", () => doApplyVoucher(b, input.value, go));
+    go.addEventListener("click", () => doApplyVoucher(b, bill ? bill.value : b.billNo, code.value, go));
     box.append(back, go);
 
-    // Codes are read out as "954 018": keep the digits only, six at most.
-    input.addEventListener("input", () => {
-      input.value = input.value.replace(/\D/g, "").slice(0, 6);
-      go.disabled = input.value.length !== 6;
-      $("reject-error").classList.add("hidden");
-    });
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !go.disabled) go.click();
-    });
+    // Codes are read out as "954 018": keep the digits only (6 for the code, 8 for the bill).
+    const ready = () => (go.disabled = code.value.length !== 6 || (bill ? bill.value.length !== BILL_DIGITS : false));
+    for (const [input, max] of [[code, 6], [bill, BILL_DIGITS]]) {
+      if (!input) continue;
+      input.addEventListener("input", () => {
+        input.value = input.value.replace(/\D/g, "").slice(0, max);
+        ready();
+        $("reject-error").classList.add("hidden");
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        if (input === bill && bill.value.length === BILL_DIGITS) code.focus();
+        else if (!go.disabled) go.click();
+      });
+    }
 
     $("reject-error").classList.add("hidden");
     rejectDialog().classList.remove("hidden");
-    input.focus();
+    (bill || code).focus();
   }
 
   // The server answers with the new line; show it (and the new total) straight away.
-  async function doApplyVoucher(b, code, button) {
+  async function doApplyVoucher(b, billNo, code, button) {
+    const outlet = b ? b.outlet || null : state.outlet;
     button.disabled = true;
     let payment;
     try {
-      ({ payment } = await api("/vouchers/apply", { method: "POST", body: { code, billNo: b.billNo, outlet: b.outlet || null } }));
+      ({ payment } = await api("/vouchers/apply", { method: "POST", body: { code, billNo, outlet } }));
     } catch (err) {
       button.disabled = false;
       if (err.status === 401) return signOut("Your session ended. Please sign in again.");
@@ -558,10 +563,12 @@
       return;
     }
     closeReject();
-    const current = state.payments.get(b.id) || b;
+    // The bill's card (a new one if nobody had paid it): same id the server gives it.
+    const id = (outlet || "") + "|" + billNo;
+    const current = state.payments.get(id) || b || { id, billNo, outlet, payments: [] };
     // (A poll can have brought the new line in already.)
     if (!current.payments.some((x) => x.id === payment.id)) {
-      state.payments.set(b.id, withPayers(current, [...current.payments, payment]));
+      state.payments.set(id, withPayers(current, [...current.payments, payment]));
     }
     renderLive();
     if (state.tab === "all") loadTransactions();
@@ -608,8 +615,8 @@
       state.payments.set(b.id, b);
       changed = true;
       if (prev && b.payments.length < prev.payments.length) continue; // a payer was rejected: update, don't announce
-      // Only a new payer or total is news; an OTP arriving just fills in the card.
-      if (prev && prev.payments.length === b.payments.length && prev.totalAmount === b.totalAmount) continue;
+      // Only a new payer or amount is news; an OTP arriving just fills in the card.
+      if (prev && prev.payments.length === b.payments.length && prev.amount === b.amount) continue;
 
       if (accepted(b)) continue; // accepted already (here or on another screen)
       // A freshly opened screen shows what is still on the board but only
@@ -689,9 +696,7 @@
     row.append(who);
 
     row.append(el("div", "c-bill", t.billNo ? "Bill " + t.billNo : "—"));
-    row.append(el("div", "c-total num", rupees(t.totalAmount)));
-    row.append(el("div", "c-allow num", rupees(t.allowanceAmount)));
-    row.append(el("div", "c-cash num" + (t.cashAmount > 0 ? " has-cash" : ""), t.cashAmount > 0 ? rupees(t.cashAmount) : "—"));
+    row.append(el("div", "c-total num", rupees(t.amount)));
     row.append(el("div", "c-code" + (t.code ? "" : " none"), t.code ? formatCode(t.code) : "No code"));
     return row;
   }
@@ -876,6 +881,8 @@
     show("main");
     $("outlet-button").textContent = outletLabel() + (state.singleOutlet ? "" : " · Change");
     $("outlet-button").disabled = state.singleOutlet; // one outlet: just a label
+    // shortcut: a bill started from a voucher needs one outlet; with "All outlets" use the card's button, change when a multi-outlet till needs it.
+    $("voucher-button").classList.toggle("hidden", state.outlet === ALL);
     renderSoundButton();
     setStatus("live");
     keepAwake();
@@ -989,6 +996,7 @@
     }
   });
 
+  $("voucher-button").addEventListener("click", () => askVoucher(null));
   $("outlet-button").addEventListener("click", openOutletPicker);
   $("outlet-back").addEventListener("click", enterMain);
   $("logout-button").addEventListener("click", () => signOut(""));
