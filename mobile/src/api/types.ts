@@ -29,6 +29,7 @@ export interface Transaction {
   billNo: string | null;
   occurredAt: string;
   notes: string | null;
+  voucher?: boolean; // a voucher of theirs was redeemed at the till; optional so an older server still works
   status: string;
   reconciliationCode: string | null;
 }

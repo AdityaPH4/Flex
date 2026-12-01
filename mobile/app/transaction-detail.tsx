@@ -2,21 +2,12 @@ import React from "react";
 import { View, Text, StyleSheet, ScrollView, Pressable } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { X } from "lucide-react-native";
+import { Ticket, X } from "lucide-react-native";
 import { Card } from "@/components/Card";
 import { colors, radii, spacing, shadows, type as t } from "@/theme/tokens";
 import { formatMoney } from "@/utils/money";
+import { formatBusinessDateTime } from "@/utils/businessDay";
 import type { Transaction } from "@/api/types";
-
-function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
 
 export default function TransactionDetailScreen() {
   const router = useRouter();
@@ -34,7 +25,7 @@ export default function TransactionDetailScreen() {
       <View style={styles.header}>
         <View style={styles.flex}>
           <Text style={styles.title}>Transaction Details</Text>
-          {transaction && <Text style={styles.subtitle}>{formatDateTime(transaction.occurredAt)}</Text>}
+          {transaction && <Text style={styles.subtitle}>{formatBusinessDateTime(transaction.occurredAt)}</Text>}
         </View>
         <Pressable onPress={() => router.back()} style={styles.closeButton}>
           <X size={20} color={colors.textSecondary} />
@@ -47,6 +38,13 @@ export default function TransactionDetailScreen() {
         </View>
       ) : (
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+          {transaction.voucher ? (
+            <View style={styles.voucherBanner}>
+              <Ticket size={18} color={colors.sageText} />
+              <Text style={styles.voucherBannerText}>Voucher redeemed</Text>
+            </View>
+          ) : null}
+
           <View>
             <Text style={styles.fieldLabel}>Outlet</Text>
             <View style={styles.readOnlyInput}>
@@ -71,14 +69,14 @@ export default function TransactionDetailScreen() {
             </>
           ) : (
             <View>
-              <Text style={styles.fieldLabel}>Final Amount</Text>
+              <Text style={styles.fieldLabel}>Amount Redeemed</Text>
               <View style={styles.readOnlyInput}>
                 <Text style={styles.readOnlyValue}>{formatMoney(transaction.amount)}</Text>
               </View>
             </View>
           )}
 
-          {transaction.reconciliationCode ? (
+          {transaction.reconciliationCode && !transaction.voucher ? (
             <View>
               <Text style={styles.fieldLabel}>OTP</Text>
               <View style={styles.readOnlyInput}>
@@ -138,6 +136,17 @@ const styles = StyleSheet.create({
     ...shadows.row,
   },
   content: { paddingHorizontal: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xl },
+  voucherBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    alignSelf: "flex-start",
+    backgroundColor: colors.sageSoft,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  voucherBannerText: { ...t.bodyMedium, color: colors.sageText },
   fieldLabel: { ...t.label, color: colors.textSecondary, textTransform: "uppercase", marginBottom: spacing.sm },
   readOnlyInput: {
     backgroundColor: colors.surface,

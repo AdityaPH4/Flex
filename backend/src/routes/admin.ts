@@ -150,7 +150,7 @@ adminRouter.post("/employees/:employeeCode/revoke-balance", async (req, res) => 
 
   const period = await getOrCreatePeriod(prisma, employee.id);
   const revoked = roundMoney(Math.max(0, effectiveAllowance(Number(period.allowance), employee.lastWorkingDay, period.year, period.month) - Number(period.used)));
-  const [, vouchers, sessions] = await prisma.$transaction([
+  const [, vouchers, , sessions] = await prisma.$transaction([
     prisma.benefitPeriod.update({
       where: { id: period.id },
       data: {
@@ -163,7 +163,12 @@ adminRouter.post("/employees/:employeeCode/revoke-balance", async (req, res) => 
       },
     }),
     // A guest holding a code must not be able to spend on someone who was just cut off.
-    prisma.voucher.updateMany({ where: { periodId: period.id, status: "active" }, data: { status: "revoked", revokedAt: new Date() } }),
+    prisma.voucher.updateMany({ where: { periodId: period.id, status: { in: ["active", "pending"] } }, data: { status: "revoked", revokedAt: new Date() } }),
+    // ...including one already on a bill at a till, whose unaccepted line is dropped so Accept/Reject can't revive it.
+    prisma.benefitTransaction.updateMany({
+      where: { periodId: period.id, voucherId: { not: null }, status: "confirmed", acceptedAt: null },
+      data: { status: "void", voidedAt: new Date() },
+    }),
     prisma.session.updateMany({ where: { employeeId: employee.id, revokedAt: null }, data: { revokedAt: new Date() } }),
   ]);
   console.log(`[admin] revoked balance of ${revoked} for ${employee.employeeCode} (${period.year}-${period.month}), signed out ${sessions.count} session(s), cancelled ${vouchers.count} voucher(s)`);
@@ -820,7 +825,8 @@ adminRouter.post("/reconcile", async (req, res) => {
   const bills = [...new Set(rows.map((r) => normBill(r.billNo)))];
   const ours = (
     await prisma.benefitTransaction.findMany({
-      where: { status: "confirmed", billNo: { not: null } },
+      // A voucher line the cashier never accepted was never spent.
+      where: { status: "confirmed", billNo: { not: null }, OR: [{ voucherId: null }, { acceptedAt: { not: null } }] },
       include: { employee: { select: { name: true, employeeCode: true } } },
     })
   ).filter((t) => bills.includes(normBill(t.billNo!)));

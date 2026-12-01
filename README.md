@@ -208,8 +208,8 @@ needing EAS at all.
   the rest of the bill themselves). When a second or
   third person pays the same bill, the same card updates (and an OTP that
   arrives a moment after its payment fills in on the same card). It keeps each
-  bill on its live board for 10 minutes and has an "All Transactions" tab for
-  the rest of the day. It is read-only - it changes nothing and verifies
+  bill on its live board until it is accepted and has an "All Transactions" tab for
+  the whole day. It is read-only - it changes nothing and verifies
   nothing; Digitory is still updated by hand.
 - **Reconciling later is automated, by bill number.** `POST
   /api/admin/reconcile` matches an admin-uploaded Digitory ledger export
@@ -329,16 +329,22 @@ share, copy, revoke.
   too, and starts a card of its own when nobody has paid that bill (a guest paying with a
   voucher; hidden while the screen is on "All outlets"). Both call
   `POST /api/cashier/vouchers/apply`, body `{ code, billNo, outlet }`.
-  The voucher is used **in full**, whatever the bill is: its amount moves from the
-  owner's `held` to `used`, and the use is recorded as a normal `BenefitTransaction` on
-  that bill (`voucherId` set, owner's wallet, its own OTP). So it appears as one more
-  line on the card, the card's amount goes up by the voucher's value (the cashier collects
-  the rest of the bill outside the system), and Accept /
-  Reject / All Transactions / the owner's history need no special cases. The first of
-  two tills to submit a code wins (the `active -> used` flip). Errors: `voucher_not_found`
-  (404), `voucher_used`, `voucher_revoked`, `voucher_expired`, `voucher_not_valid` (the
-  owner is deactivated or their wallet ended) (409). **Undo** = "Reject" on the voucher line, before
-  Accept: the voucher goes back to active and its amount back to `held`.
+  The voucher is used **in full**, whatever the bill is, and the use is recorded as a
+  normal `BenefitTransaction` on that bill (`voucherId` set, owner's wallet, its own OTP),
+  so it appears as one more line on the card and the card's amount goes up by the
+  voucher's value (the cashier collects the rest of the bill outside the system).
+  **Nothing is spent until the cashier presses Accept.** Applying only reserves the
+  voucher (`status` `pending`): the owner's balance, `held` and voucher list look exactly
+  as before (the app shows it as still Active, and it is left out of their History) and
+  they can't revoke it. **Accept** makes it `used` and moves its amount from `held` to
+  `used`; **Reject** sets it back to active, with no money to undo. The first of two tills
+  to submit a code wins (the `active -> pending` flip; the second gets `voucher_in_use`);
+  a pending voucher whose card nobody answered for 24 hours (the board's cap) is released to the
+  next till and its dead line voided. Admin "Revoke balance" also revokes a pending
+  voucher and voids its unaccepted line. Errors: `voucher_not_found` (404),
+  `voucher_used`, `voucher_revoked`, `voucher_expired`, `voucher_not_valid` (the owner is
+  deactivated or their wallet ended), `voucher_in_use` (409). Once accepted, the owner's
+  History and Recent transactions show the line as "Voucher redeemed" (ticket icon, no OTP).
 - **Not built yet:** the reconcile treatment of vouchers (the ledger amount can
   differ from the voucher's, the difference being lost) and an admin view.
 
@@ -374,14 +380,15 @@ that outlet appear, on both tabs below.
   for up to 4 bills, then 3x2 (5-6), 3x3 (7-9) and 4x3 (10-12), so nothing
   scrolls until there are more than 12. One bill number at one outlet is one card, however
   many employees paid it, each payer listed with their own OTP (a long list
-  scrolls inside the card). A bill stays for **10 minutes** from its latest
-  payment and then drops off by itself; "Accept" (after a confirmation) clears a card sooner on every cashier screen (and it
-  comes back if someone else then pays that bill). The length is
-  `LIVE_WINDOW_MS` in `backend/src/routes/cashier.ts` (the screen reads it
-  from the `windowSeconds` field of the feed). The screen asks
-  `GET /api/cashier/payments` once a second (each poll covers the last minute;
-  a bill that gets a new payer comes back whole, and the screen replaces its
-  card). The tab shows a count of what is on the board.
+  scrolls inside the card). A card **stays until someone presses Accept** (or every payer
+  is rejected): there is no timeout. "Accept" (after a confirmation) clears it on every cashier screen (and it
+  comes back if someone else then pays that bill). The only limit is a safety cap,
+  `OPEN_BILL_MAX_AGE_MS` (24 hours, in `backend/src/lib/voucher.ts`): bills nobody answered for a day, and
+  unaccepted rows from before Accept existed, stay out of the board (they are still under All Transactions).
+  A freshly opened screen asks `GET /api/cashier/payments` with no `since` and gets every bill
+  that still has an unaccepted payer; after that it asks once a second (each poll covers the last minute;
+  a bill that gets a new payer, a rejection or an acceptance comes back whole, and the screen replaces its
+  card). The gold ring and "New" badge fade after two minutes. The tab shows a count of what is on the board.
 - **All Transactions** - every payment recorded today, newest first
   (`GET /api/cashier/transactions`). "Today" is the **IST calendar day**
   (midnight to midnight India time - the server runs on UTC, see
@@ -400,9 +407,8 @@ only). "Accept" asks for confirmation, then also tells the server
 (`acceptedAt` on every payer of the bill): each payer's app switches from
 "Payment in progress" to a success tick, and the payment can no longer be
 rejected. A rejected payment sends the employee's app back to the payment form
-with that bill's details filled in. After a reload the board still shows everything from the
-last 10 minutes that wasn't cleared; it just doesn't beep again for payments
-older than two minutes.
+with that bill's details filled in. After a reload the board still shows every bill that wasn't
+accepted; it just doesn't beep again for payments older than two minutes.
 
 **Apply voucher.** Each card has Reject / Apply voucher / Accept, and the top bar has a
 Voucher button. Apply voucher opens a box for the 6-digit code (the top-bar one also asks
@@ -437,11 +443,11 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | POST | `/api/admin/reconcile` | admin | Upload a Digitory ledger export, match by bill number, square off amounts |
 | POST | `/api/cashier/login` | - | Cashier screen login (shared password) |
 | GET | `/api/cashier/outlets` | cashier | The outlets a till can be set to |
-| GET | `/api/cashier/payments` | cashier | Bills paid in the last 10 minutes, one entry per bill with all its payers - the live board (`outlet`, `since`, `limit`) |
+| GET | `/api/cashier/payments` | cashier | Bills not yet accepted (no `since`: all of them, up to 24 hours back; with `since`: the ones that changed), one entry per bill with all its payers - the live board (`outlet`, `since`, `limit`) |
 | GET | `/api/cashier/transactions` | cashier | Every confirmed payment since midnight IST, newest first (`outlet`) |
-| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill (8-digit `billNo`; a card of its own if nobody paid it): `{ code, billNo, outlet }`; uses it in full and adds it as a line on the bill; returns `{ payment }` (the new line) |
+| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill (8-digit `billNo`; a card of its own if nobody paid it): `{ code, billNo, outlet }`; reserves it (`pending`) and adds it as a line on the bill, spent only when the bill is accepted; returns `{ payment }` (the new line) |
 | POST | `/api/cashier/payments/accept` | cashier | Accept a bill: `{ ids: [...] }` = every payer on the card; sets `acceptedAt` so their apps show the success tick |
-| POST | `/api/cashier/payments/:id/reject` | cashier | Void one payer's payment and return the amount to their balance (a voucher line: the voucher goes back to active, the amount back to `held`); 409 `already_accepted` once accepted |
+| POST | `/api/cashier/payments/:id/reject` | cashier | Void one payer's payment and return the amount to their balance (a voucher line: the voucher just goes back to active, nothing was spent); 409 `already_accepted` once accepted |
 
 "employee" auth = `Authorization: Bearer <employee session token>`.
 "admin" auth = `Authorization: Bearer <admin token>` (from `/api/admin/login`) -

@@ -8,21 +8,18 @@ import { useIsOnline } from "@/api/useIsOnline";
 import { api, ApiError } from "@/api/client";
 import type { Transaction } from "@/api/types";
 import { TransactionRow } from "@/components/TransactionRow";
+import { businessMonthLabel } from "@/utils/businessDay";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { colors, radii, shadows, spacing, type as t } from "@/theme/tokens";
 
 type Row = { kind: "header"; label: string } | { kind: "txn"; txn: Transaction };
 
-function monthLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-}
-
 function toRows(transactions: Transaction[]): Row[] {
   const rows: Row[] = [];
   let lastMonth = "";
   for (const txn of transactions) {
-    const label = monthLabel(txn.occurredAt);
+    const label = businessMonthLabel(txn.occurredAt);
     if (label !== lastMonth) {
       rows.push({ kind: "header", label });
       lastMonth = label;

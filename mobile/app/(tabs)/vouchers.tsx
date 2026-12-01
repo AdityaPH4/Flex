@@ -133,7 +133,7 @@ export default function VouchersScreen() {
         return;
       }
       if (err instanceof ApiError && (err.code === "voucher_not_active" || err.code === "voucher_expired")) {
-        setNotice("That voucher was already used or has expired, so it can't be revoked.");
+        setNotice("That voucher was already used, is being redeemed at the till, or has expired, so it can't be revoked.");
       } else {
         setNotice("Couldn't revoke the voucher. Check your connection and try again.");
       }

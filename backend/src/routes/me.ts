@@ -89,7 +89,8 @@ meRouter.get("/benefits/transactions", async (req: AuthedRequest, res) => {
   }
   const { year, month, limit, cursor } = parsed.data;
 
-  const where: any = { employeeId: req.auth!.employeeId };
+  // A voucher the cashier hasn't accepted isn't spent yet, so it isn't in the owner's history either.
+  const where: any = { employeeId: req.auth!.employeeId, OR: [{ voucherId: null }, { acceptedAt: { not: null } }] };
   if (year && month) {
     where.period = { year, month };
   }
@@ -120,6 +121,7 @@ meRouter.get("/benefits/transactions", async (req: AuthedRequest, res) => {
       billNo: t.billNo,
       occurredAt: t.occurredAt,
       notes: t.notes,
+      voucher: !!t.voucherId, // paid with a voucher of this employee's, applied by the cashier
       status: t.status,
       reconciliationCode: t.reconciliationCodes[0]?.code ?? null,
     })),

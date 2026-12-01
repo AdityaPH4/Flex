@@ -22,7 +22,7 @@ and things to be careful not to break.
   shows each BILL as one card (every employee who paid part of that bill with
   their OTP and the amount each redeemed - no cash figure, the cashier collects the
   rest of the bill outside the system) so the cashier can type the OTPs into Digitory. Two
-  tabs: a "Live payments" board (2x2, growing to 3x2/3x3/4x3 as bills arrive so nothing scrolls up to 12) that keeps each bill for 10 minutes, and
+  tabs: a "Live payments" board (2x2, growing to 3x2/3x3/4x3 as bills arrive so nothing scrolls up to 12) that keeps each bill until someone presses Accept (no 10-minute timeout since 2026-11-29; a 24-hour safety cap, `OPEN_BILL_MAX_AGE_MS`), and
   "All Transactions" (today, IST day, searchable by name/employee code/bill
   no). Digitory is still updated by hand, but each payer has a "Reject" button
   (`POST /api/cashier/payments/:id/reject`): it voids the payment (`status` void,
@@ -134,8 +134,11 @@ and things to be careful not to break.
    Expiry is derived from `Voucher.periodKey`, not stored. At the till the cashier
    uses "Apply voucher" on a bill's card: the voucher is used in full and becomes a
    `BenefitTransaction` (`voucherId` set, the owner's wallet) on that bill, so it is
-   one more payer line and the card total rises by it; "Reject" on that line undoes
-   it. The top-bar "Voucher" button (bill number + code) starts a card from a voucher
+   one more payer line and the card total rises by it. **Nothing is spent until the
+   cashier presses Accept (2026-11-29, the person's request):** applying only sets the
+   voucher `pending` (the owner still sees it Active, balances and History unchanged);
+   Accept makes it `used` (`held` -> `used`), Reject sets it active again with nothing to
+   undo; a pending voucher whose card nobody answered for 24 hours is released to the next till. The top-bar "Voucher" button (bill number + code) starts a card from a voucher
    alone (a guest paying with one). Still to build: what reconcile does with a
    voucher (the unused difference is lost, so the ledger amount can differ), and the
    admin side. Details: README "Vouchers".

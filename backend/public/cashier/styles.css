@@ -315,6 +315,8 @@ body.on-main { min-height: 0; overflow: hidden; }
   padding: 3px 10px;
   border-radius: 999px;
 }
+/* "New" goes with the gold ring: a card that has waited for hours is not new (hidden, not removed, so the card doesn't shift). */
+.alert:not(.fresh) .badge { visibility: hidden; }
 .when {
   margin-left: auto;
   color: var(--text-2);
@@ -545,6 +547,8 @@ body.on-main { min-height: 0; overflow: hidden; }
 .dialog-card { width: 100%; max-width: 440px; background: var(--surface, #fff); border-radius: 24px; padding: 28px; box-shadow: 0 20px 60px rgba(36, 31, 26, 0.25); }
 .dialog-card h2 { margin: 0 0 8px; font-size: 22px; }
 .dialog-card p { margin: 0 0 16px; color: var(--text-2); line-height: 1.45; }
+/* Errors in a dialog: real red on a soft red band (".dialog-card p" above would otherwise turn them grey). */
+.dialog-card p.error { color: #C62828; background: #FDECEA; border-radius: 12px; padding: 10px 14px; font-weight: 600; }
 .dialog-actions { display: flex; flex-direction: column; gap: 10px; }
 .dialog-actions .btn { width: 100%; }
 /* The voucher code box inside the dialog: big digits, centred. */

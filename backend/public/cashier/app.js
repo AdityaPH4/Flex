@@ -11,11 +11,10 @@
  * collected by the cashier outside this system, so no cash figure is shown.
  *
  * Two tabs:
- *   - Live payments: a board of the bills paid in the last 10 minutes, 2x2 and
- *     growing to 3x2, 3x3, 4x3 as more arrive so everything stays in view (the
- *     server sends the exact length as windowSeconds; it runs from a bill's
- *     latest payer). Older ones drop off by themselves; "Accept" clears one
- *     early, and it comes back if someone else then pays the same bill.
+ *   - Live payments: a board of the bills not yet accepted, 2x2 and growing to
+ *     3x2, 3x3, 4x3 as more arrive so everything stays in view. A card stays
+ *     until "Accept" (or every payer is rejected); there is no timeout. It comes
+ *     back if someone else then pays the same bill.
  *   - All Transactions: every payment recorded today (the IST calendar day),
  *     one row per employee payment with its OTP, searchable by name, employee code or bill number.
  *
@@ -47,11 +46,9 @@
   // How long a payment counts as "just arrived": it gets the gold ring and
   // "New" badge, and a freshly opened screen only beeps for payments this young.
   const FRESH_MS = 2 * 60 * 1000;
-  // Used until the first answer says how long the board really holds a payment.
-  const DEFAULT_WINDOW_MS = 10 * 60 * 1000;
-  // After a payment leaves the board it is remembered this much longer, so a
-  // straggling poll can't bring it back (and beep for it) at the boundary.
-  const REMEMBER_AFTER_EXPIRY_MS = 2 * 60 * 1000;
+  // An accepted bill is remembered this long after its last payer, so a
+  // straggling poll can't bring it back (and beep for it).
+  const REMEMBER_ACCEPTED_MS = 12 * 60 * 1000;
   const TICK_MS = 1000;
   const TIME_REFRESH_MS = 20 * 1000;
   const TX_REFRESH_MS = 15 * 1000;
@@ -82,7 +79,6 @@
 
     // live board
     payments: new Map(), // id -> payment
-    windowMs: DEFAULT_WINDOW_MS,
     cursorMs: 0, // server time of the last successful poll
     skewMs: 0, // server clock minus this device's clock
     firstLoadDone: false,
@@ -141,7 +137,6 @@
   }
 
   const outletLabel = () => (state.outlet === ALL ? "All outlets" : state.outlet || "");
-  const windowMinutes = () => Math.round(state.windowMs / 60000);
   const mainVisible = () => !$("main-screen").classList.contains("hidden");
 
   function show(which) {
@@ -255,8 +250,8 @@
   // Accepted on ANY cashier screen (the server says so). If another person pays
   // the same bill afterwards, that new payer isn't accepted and the bill comes back.
   const accepted = (b) => b.payments.every((p) => p.accepted);
-  // On the board = a payer in the last window and not accepted yet.
-  const onBoard = (b) => !accepted(b) && nowMs() - b.lastMs < state.windowMs;
+  // On the board = not accepted yet, however long ago it was paid.
+  const onBoard = (b) => !accepted(b);
 
   function buildAlert(b) {
     const card = el("article", "alert" + (isFresh(b) ? " fresh" : ""));
@@ -348,9 +343,7 @@
     container.classList.toggle("hidden", count === 0);
     const empty = $("empty");
     empty.classList.toggle("hidden", count > 0);
-    empty.textContent =
-      "Waiting for payments.\nEach bill stays here for " + windowMinutes() + " minutes. " +
-      "Use All Transactions to look up the rest of today.";
+    empty.textContent = "Waiting for payments.";
 
     const badge = $("live-count");
     badge.textContent = String(count);
@@ -359,10 +352,10 @@
     updateAllBanner(count);
   }
 
-  // Once a second: let cards age out, and settle the gold "new" look.
+  // Once a second: forget old accepted bills, and settle the gold "new" look.
   function tick() {
     for (const [id, b] of state.payments) {
-      if (nowMs() - b.lastMs >= state.windowMs + REMEMBER_AFTER_EXPIRY_MS) state.payments.delete(id);
+      if (accepted(b) && nowMs() - b.lastMs >= REMEMBER_ACCEPTED_MS) state.payments.delete(id);
     }
     let rerender = false;
     for (const [id, node] of alertEls) {
@@ -487,11 +480,12 @@
   // ---------- applying a voucher ----------
 
   const VOUCHER_ERRORS = {
-    voucher_not_found: "No voucher has that code. Check the digits and try again.",
-    voucher_used: "That voucher has already been used.",
-    voucher_revoked: "The owner cancelled that voucher.",
-    voucher_expired: "That voucher has expired.",
-    voucher_not_valid: "The voucher's owner can't spend any more, so it can't be used.",
+    voucher_not_found: "Invalid voucher code.",
+    voucher_used: "This voucher has already been redeemed.",
+    voucher_revoked: "This voucher has been cancelled by its owner.",
+    voucher_expired: "This voucher has expired.",
+    voucher_not_valid: "This voucher can no longer be redeemed.",
+    voucher_in_use: "This voucher is already applied to a bill.",
   };
 
   const BILL_DIGITS = 8; // same rule as the employee app and the server
@@ -558,7 +552,7 @@
     } catch (err) {
       button.disabled = false;
       if (err.status === 401) return signOut("Your session ended. Please sign in again.");
-      $("reject-error").textContent = VOUCHER_ERRORS[err.message] || "Couldn't apply it. Check the connection and try again.";
+      $("reject-error").textContent = VOUCHER_ERRORS[err.message] || "Unable to apply the voucher. Please check the connection and retry.";
       $("reject-error").classList.remove("hidden");
       return;
     }
@@ -605,9 +599,6 @@
     // The server sends newest first; walk oldest first so cards arrive in order.
     for (const b of [...list].reverse()) {
       b.lastMs = Date.parse(b.lastAt);
-      // Already too old for the board (the server filters too; this covers
-      // clock edge cases) - nothing to show or announce.
-      if (serverMs - b.lastMs >= state.windowMs) continue;
       // A bill comes back on every poll that covers one of its payments;
       // only a different set of payers is news.
       const prev = state.payments.get(b.id);
@@ -645,7 +636,6 @@
     const serverMs = Date.parse(data.serverTime);
     state.skewMs = serverMs - Date.now();
     state.cursorMs = serverMs;
-    if (data.windowSeconds > 0) state.windowMs = data.windowSeconds * 1000;
     // Bills whose every payment was rejected (on this or another screen).
     for (const id of data.gone || []) if (state.payments.delete(id)) renderLive();
     mergePayments(data.payments, serverMs);

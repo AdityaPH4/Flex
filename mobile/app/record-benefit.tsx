@@ -335,8 +335,8 @@ export default function RecordBenefitScreen() {
                 {overBalance
                   ? `That is more than you can redeem right now (${formatMoney(redeemable ?? 0)}).`
                   : redeemable != null
-                    ? `You can redeem up to ${formatMoney(redeemable)}. The cashier collects the rest of the bill.`
-                    : "The cashier collects the rest of the bill."}
+                    ? `You can redeem up to ${formatMoney(redeemable)}. Pay the remaining bill amount at the counter using any other payment method.`
+                    : "Pay the remaining bill amount at the counter using any other payment method."}
               </Text>
             </View>
 

@@ -82,15 +82,20 @@ export async function revokeVoucher(employeeId: string, voucherId: string) {
 
 export type RedeemResult =
   | { txnId: string }
-  | { error: "voucher_not_found" | "voucher_used" | "voucher_revoked" | "voucher_expired" | "voucher_not_valid" };
+  | { error: "voucher_not_found" | "voucher_used" | "voucher_revoked" | "voucher_expired" | "voucher_not_valid" | "voucher_in_use" };
+
+// A bill stays on the cashier's live board until someone accepts it (or every payer is rejected),
+// but never past this age: older unaccepted bills are only under "All Transactions", and a voucher
+// still pending on one is released to the next till (nobody can answer that card any more).
+export const OPEN_BILL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The cashier applies a voucher to a bill. The voucher is used in full (whatever the bill is),
- * its amount moves from the owner's `held` to `used`, and the use is recorded as a normal
- * BenefitTransaction on that bill - so it shows up as one more payer on the bill's card, in
- * Accept / Reject, All Transactions and the owner's history without special cases.
+ * The cashier applies a voucher to a bill. The use is recorded as a BenefitTransaction on that
+ * bill (one more payer on its card), but nothing is spent yet: the voucher goes active -> pending
+ * and the owner's balance and voucher list look exactly as before. Only the cashier's Accept
+ * (routes/cashier.ts) makes it used (`held` -> `used`); Reject gives it back as active.
  *
- * The status flip (active -> used) decides a race between two tills typing the same code.
+ * The status flip (active -> pending) decides a race between two tills typing the same code.
  */
 export async function redeemVoucher(code: string, bill: { billNo: string; outletName: string | null }): Promise<RedeemResult> {
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -106,11 +111,19 @@ export async function redeemVoucher(code: string, bill: { billNo: string; outlet
         // Same rule as spending: someone who can no longer spend can't have a guest spend for them.
         if (!v.employee.active || walletEnded(v.employee.walletValidTo, v.employee.lastWorkingDay, now)) return { error: "voucher_not_valid" };
 
-        const flipped = await tx.voucher.updateMany({ where: { id: v.id, status: "active" }, data: { status: "used", usedAt: now } });
-        if (flipped.count === 0) return { error: "voucher_used" };
+        if (v.status === "pending") {
+          // Already on a bill at a till. Once that card is too old to be on the board the line is dead: take the voucher back.
+          const open = { voucherId: v.id, status: "confirmed", acceptedAt: null };
+          const line = await tx.benefitTransaction.findFirst({ where: open });
+          if (line && now.getTime() - line.createdAt.getTime() < OPEN_BILL_MAX_AGE_MS) return { error: "voucher_in_use" };
+          await tx.benefitTransaction.updateMany({ where: open, data: { status: "void", voidedAt: now } });
+          await tx.voucher.updateMany({ where: { id: v.id, status: "pending" }, data: { status: "active" } });
+        }
 
-        // held -> used: the owner's redeemable balance doesn't change, so no balance check is needed.
-        await tx.$executeRaw`UPDATE "BenefitPeriod" SET held = GREATEST(held - ${v.amount}, 0), used = used + ${v.amount}, "updatedAt" = now() WHERE id = ${v.periodId}`;
+        const flipped = await tx.voucher.updateMany({ where: { id: v.id, status: "active" }, data: { status: "pending" } });
+        if (flipped.count === 0) return { error: "voucher_in_use" };
+
+        // No balance moves here (held stays held until Accept), so no balance check is needed either.
         const txn = await tx.benefitTransaction.create({
           data: {
             employeeId: v.employeeId,
@@ -150,11 +163,13 @@ export async function redeemVoucher(code: string, bill: { billNo: string; outlet
 /** What the app sees. "expired" is worked out here: an active voucher from an earlier month. */
 export function voucherView(v: Voucher) {
   const [year, month] = v.periodKey.split("-").map(Number);
+  // "pending" (on a bill at the till, not accepted yet) still looks like an unused voucher to its owner.
+  const status = v.status === "pending" ? "active" : v.status;
   return {
     id: v.id,
     code: v.code,
     amount: Number(v.amount),
-    status: v.status === "active" && v.periodKey !== currentPeriodKey() ? "expired" : v.status,
+    status: status === "active" && v.periodKey !== currentPeriodKey() ? "expired" : status,
     createdAt: v.createdAt,
     usedAt: v.usedAt,
     revokedAt: v.revokedAt,

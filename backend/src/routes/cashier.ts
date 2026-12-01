@@ -9,7 +9,7 @@ import { roundMoney } from "../lib/money";
 import { startOfDayIST } from "../lib/istDay";
 import { requireCashier } from "../middleware/cashierAuth";
 import { setLog } from "../lib/eventLog";
-import { redeemVoucher } from "../lib/voucher";
+import { redeemVoucher, OPEN_BILL_MAX_AGE_MS } from "../lib/voucher";
 import type { Prisma } from "@prisma/client";
 
 // The till-side screen (backend/public/cashier). It shows each bill the moment
@@ -17,12 +17,6 @@ import type { Prisma } from "@prisma/client";
 // cashier can check the amounts against the bill and type the codes into
 // Digitory. Read-only: nothing here verifies, consumes or changes a payment.
 export const cashierRouter = Router();
-
-// The live board only ever holds payments this young; anything older is still
-// listed under "All Transactions". Sent to the screen as `windowSeconds` so
-// the two sides can't drift apart. Also how far back a freshly opened screen
-// (no cursor yet) or one that was offline for a while looks.
-const LIVE_WINDOW_MS = 10 * 60 * 1000;
 
 // Cap on one day's list. A day at one outlet is a few hundred rows at most;
 // this only stops a runaway query, and the response says when it kicked in.
@@ -128,16 +122,18 @@ const paymentsQuerySchema = z.object({
 // A bill can be paid by several employees (a table splitting one bill, each
 // from their own allowance). The cashier sees ONE card per bill number with
 // every payer on it, so the live feed is a list of bills, not of payments.
-// How far back a bill's other payers are looked up once any of them is new -
-// a bill is never paid across more than a service, this just bounds the query.
-const BILL_LOOKBACK_MS = 12 * 60 * 60 * 1000;
-
-// One entry per bill that had a payment since `since` (newest activity first).
-// The screen polls this about once a second, passing `since` = the previous
-// response's serverTime minus a minute of overlap and replaces a bill's card
-// whenever it comes back again (a new payer makes the whole bill come back) -
-// the overlap is what stops a row from being missed if it commits a moment
-// after a later one (or after a poll).
+// A bill stays on the live board until it is accepted (or every payer is rejected):
+// there is no time limit, only the safety cap OPEN_BILL_MAX_AGE_MS so bills nobody
+// answered for a day (and every unaccepted row from before "Accept" existed) don't
+// pile up on the screen; those are still under "All Transactions".
+//
+// A freshly opened screen (no `since`) gets every bill that still has an unaccepted
+// payer. After that the screen polls about once a second, passing `since` = the
+// previous response's serverTime minus a minute of overlap, and gets only the bills
+// that changed (a new payer, a rejection, an acceptance); it replaces a bill's card
+// whenever it comes back (a new payer makes the whole bill come back) - the overlap
+// is what stops a row from being missed if it commits a moment after a later one
+// (or after a poll).
 cashierRouter.get("/payments", requireCashier, async (req, res) => {
   const parsed = paymentsQuerySchema.safeParse(req.query);
   if (!parsed.success) {
@@ -148,11 +144,9 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
   // Taken before the query so the next poll's overlap covers anything that
   // commits while this one is running.
   const serverTime = new Date();
-  const windowStart = new Date(serverTime.getTime() - LIVE_WINDOW_MS);
-  // Never look back further than the board holds: a poll after a long gap
-  // (screen asleep, connection down) must not drag in bills that have
-  // already aged out.
-  const from = since && new Date(since) > windowStart ? new Date(since) : windowStart;
+  const oldest = new Date(serverTime.getTime() - OPEN_BILL_MAX_AGE_MS);
+  // A poll after a long gap (screen asleep, connection down) still never reaches past the cap.
+  const from = since && new Date(since) > oldest ? new Date(since) : oldest;
   const outletFilter = outlet ? { outletName: outlet } : {};
 
   // A bill is "touched" by a new payment, a rejection or an acceptance (so every
@@ -161,11 +155,13 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
     where: {
       billNo: { not: null },
       ...outletFilter,
-      OR: [
-        { status: "confirmed", createdAt: { gt: from } },
-        { status: "void", voidedAt: { gt: from } },
-        { status: "confirmed", acceptedAt: { gt: from } },
-      ],
+      OR: since
+        ? [
+            { status: "confirmed", createdAt: { gt: from } },
+            { status: "void", voidedAt: { gt: from } },
+            { status: "confirmed", acceptedAt: { gt: from } },
+          ]
+        : [{ status: "confirmed", acceptedAt: null, createdAt: { gt: from } }],
     },
     select: { outletName: true, billNo: true },
     distinct: ["outletName", "billNo"],
@@ -177,7 +173,7 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
     ? await prisma.benefitTransaction.findMany({
         where: {
           status: "confirmed",
-          createdAt: { gt: new Date(serverTime.getTime() - BILL_LOOKBACK_MS) },
+          createdAt: { gt: oldest },
           OR: touched.map((b) => ({ outletName: b.outletName, billNo: b.billNo })),
         },
         include: {
@@ -205,7 +201,7 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
         outlet: list[0].outletName,
         amount: roundMoney(payers.reduce((n, p) => n + p.amount, 0)),
         createdAt: payers[0].createdAt, // first payer
-        lastAt: payers[payers.length - 1].createdAt, // latest payer: what the 10 minutes run from
+        lastAt: payers[payers.length - 1].createdAt, // latest payer
         payments: payers,
       };
     })
@@ -220,7 +216,6 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({
     serverTime: serverTime.toISOString(),
-    windowSeconds: LIVE_WINDOW_MS / 1000,
     payments,
     gone,
   });
@@ -251,12 +246,18 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
     });
     if (voided.count === 0) return "already_rejected" as const;
     if (t.voucherId) {
-      // A voucher line: the voucher goes back to its owner unused, and its amount goes back to
-      // "held" (not to redeemable - it is an active voucher again).
-      await tx.voucher.update({ where: { id: t.voucherId }, data: { status: "active", usedAt: null } });
-      await tx.$executeRaw`
-        UPDATE "BenefitPeriod" SET used = GREATEST(used - ${t.amount}, 0), held = held + ${t.amount}, "updatedAt" = now() WHERE id = ${t.periodId}
-      `;
+      // A voucher line: nothing was spent yet (the voucher is "pending" until Accept), so it just goes back to active.
+      // shortcut: a line from before vouchers waited for Accept has its voucher already "used" and the amount in
+      // `used`; the second branch undoes that. Delete it once no such line can be left.
+      const back = await tx.voucher.updateMany({ where: { id: t.voucherId, status: "pending" }, data: { status: "active" } });
+      if (back.count === 0) {
+        const legacy = await tx.voucher.updateMany({ where: { id: t.voucherId, status: "used" }, data: { status: "active", usedAt: null } });
+        if (legacy.count) {
+          await tx.$executeRaw`
+            UPDATE "BenefitPeriod" SET used = GREATEST(used - ${t.amount}, 0), held = held + ${t.amount}, "updatedAt" = now() WHERE id = ${t.periodId}
+          `;
+        }
+      }
     } else {
       await tx.$executeRaw`
         UPDATE "BenefitPeriod" SET used = GREATEST(used - ${t.amount}, 0), "updatedAt" = now() WHERE id = ${t.periodId}
@@ -272,9 +273,10 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
 
 // The cashier applies a voucher to a bill: the voucher's full value becomes one more line on
 // that bill's card (a card of its own if nobody else has paid the bill - a guest paying with
-// a voucher) and the voucher is used up; the cashier collects the rest of the bill outside
-// this system. Undo = "Reject" on that line, which gives the voucher back (until the bill is
-// accepted). Answers with the new line so the screen can show it at once.
+// a voucher); the cashier collects the rest of the bill outside this system. The voucher is
+// only reserved ("pending") until the cashier presses Accept, which makes it used and moves
+// its amount from the owner's `held` to `used`; "Reject" on that line gives it back, with
+// nothing to undo. Answers with the new line so the screen can show it at once.
 const applyVoucherSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/),
   billNo: z.string().trim().regex(/^\d{8}$/), // same rule as an employee's payment (routes/me.ts)
@@ -308,9 +310,28 @@ const acceptBodySchema = z.object({ ids: z.array(z.string().trim().min(1).max(64
 cashierRouter.post("/payments/accept", requireCashier, async (req, res) => {
   const parsed = acceptBodySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
-  const { count } = await prisma.benefitTransaction.updateMany({
-    where: { id: { in: parsed.data.ids }, status: "confirmed", acceptedAt: null },
-    data: { acceptedAt: new Date() },
+  const now = new Date();
+  const count = await prisma.$transaction(async (tx) => {
+    const rows = await tx.benefitTransaction.findMany({
+      where: { id: { in: parsed.data.ids }, status: "confirmed", acceptedAt: null },
+      select: { id: true, voucherId: true, periodId: true, amount: true },
+    });
+    let accepted = 0;
+    for (const t of rows) {
+      // The stamp decides a race with Reject on the same line.
+      const stamped = await tx.benefitTransaction.updateMany({ where: { id: t.id, status: "confirmed", acceptedAt: null }, data: { acceptedAt: now } });
+      if (stamped.count === 0) continue;
+      accepted++;
+      if (!t.voucherId) continue;
+      // A voucher line: only now is the voucher used up, its amount moving from the owner's `held` to `used`.
+      // (Not "pending" = a line from before vouchers waited for Accept: already settled, nothing to move.)
+      const used = await tx.voucher.updateMany({ where: { id: t.voucherId, status: "pending" }, data: { status: "used", usedAt: now } });
+      if (used.count === 0) continue;
+      await tx.$executeRaw`
+        UPDATE "BenefitPeriod" SET held = GREATEST(held - ${t.amount}, 0), used = used + ${t.amount}, "updatedAt" = now() WHERE id = ${t.periodId}
+      `;
+    }
+    return accepted;
   });
   setLog(res, { detail: { payments: parsed.data.ids.length, accepted: count } });
   res.json({ accepted: count });

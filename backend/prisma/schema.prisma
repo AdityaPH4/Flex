@@ -179,7 +179,7 @@ model Voucher {
   period     BenefitPeriod @relation(fields: [periodId], references: [id])
 
   amount    Decimal   @db.Decimal(10, 2)
-  status    String    @default("active") // active | used | revoked   (expired is derived)
+  status    String    @default("active") // active | pending | used | revoked   (expired is derived). pending = applied to a bill at the till, waiting for the cashier's Accept (the owner still sees it as active)
   usedAt    DateTime?
   revokedAt DateTime? // when the employee (or an admin's "Revoke balance") revoked it
 
