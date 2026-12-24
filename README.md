@@ -470,7 +470,7 @@ Desk and are not built yet.
 - **Activity log:** HR's reply / resolve / send-to-other-team, and the tech person's sign-in. The tech person's
   ticket actions are not logged.
 - **Email on a new ticket (2026-12-24):** each new ticket is emailed to its team's inbox, `TICKET_EMAIL_TECH`
-  (Technical Issue) or `TICKET_EMAIL_HR` (HR & Benefits), from the `SMTP_USER` mailbox (tech@ph4.in, `lib/mail.ts`).
+  (Technical Issue) or `TICKET_EMAIL_HR` (HR & Benefits), from the `SMTP_USER` mailbox (tech@ph4.in, `lib/mail.ts`), CC `TICKET_EMAIL_CC` (both kinds).
   Subject: `[Tech #12] Name / phone / email: the ticket's subject`; the body has the details; "Reply" in the mail
   app writes to the employee directly (that reply is not in Treat). Sent after the ticket is saved; a failed send
   is only logged. Empty `SMTP_HOST` = no emails (tests point it at a fake mail server, `mailSink` in `test/db.ts`).

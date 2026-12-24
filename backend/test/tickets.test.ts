@@ -40,7 +40,8 @@ test("a new ticket is emailed to its team's inbox, who raised it and the issue i
 
   const [tech] = await sink.arrived(1, "2098@test.local");
   assert.ok(tech, "the Technical ticket was emailed");
-  assert.deepEqual(tech.to, ["tech-inbox@test.local"]);
+  assert.deepEqual(tech.to, ["tech-inbox@test.local", "cc@test.local"]);
+  assert.match(tech.raw, /^Cc: cc@test\.local/m);
   assert.match(tech.raw, /^Subject: .*Employee 2098 \/ 9876543210 \/ 2098@test\.local: App won't open/m);
   assert.match(tech.raw, /^From: .*tickets@test\.local/m);
   assert.match(tech.raw, /^Reply-To: 2098@test\.local/m);
@@ -48,7 +49,7 @@ test("a new ticket is emailed to its team's inbox, who raised it and the issue i
 
   const [hr] = await sink.arrived(1, "2099@test.local");
   assert.ok(hr, "the HR & Benefits ticket was emailed");
-  assert.deepEqual(hr.to, ["hr-inbox@test.local"]);
+  assert.deepEqual(hr.to, ["hr-inbox@test.local", "cc@test.local"]);
   assert.match(hr.raw, /^Subject: .*Employee 2099 \/ no phone \/ 2099@test\.local: Balance looks wrong/m);
 });
 

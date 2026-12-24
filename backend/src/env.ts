@@ -33,6 +33,7 @@ export const env = {
   // Each new ticket is emailed to its team's inbox (routes/tickets.ts) from the SMTP mailbox below (lib/mail.ts).
   // Empty inbox = no email for that kind of ticket; empty SMTP_HOST = no email at all.
   ticketInbox: { TECHNICAL: (process.env.TICKET_EMAIL_TECH ?? "").trim(), HR_BENEFITS: (process.env.TICKET_EMAIL_HR ?? "").trim() },
+  ticketCc: (process.env.TICKET_EMAIL_CC ?? "").trim(), // copied on every ticket email; comma-separated, empty = none
   smtp: {
     host: process.env.SMTP_HOST ?? "",
     port: Number(process.env.SMTP_PORT || 465),

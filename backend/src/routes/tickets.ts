@@ -89,6 +89,7 @@ function emailTeam(
   const phone = e.phone || "no phone";
   sendMail({
     to,
+    cc: env.ticketCc || undefined,
     replyTo: e.email, // "Reply" in the mail app writes straight to the employee
     subject: `[${TAG[t.category]} #${t.number}] ${e.name} / ${phone} / ${e.email}: ${t.subject}`.replace(/\s+/g, " "),
     text:
