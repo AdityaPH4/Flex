@@ -27,6 +27,7 @@
   --radius-md: 14px;
   --radius-sm: 12px;
   --radius-pill: 999px;
+  --page-gutter: clamp(16px, 1.6vw, 28px); /* space at the left and right edge of every page (and the top bar) */
   --display: "Space Grotesk", "Inter", system-ui, sans-serif;
   --body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
@@ -160,7 +161,7 @@ h2 { font-family: var(--display); font-size: 16px; font-weight: 600; margin: 0; 
   align-items: center;
   gap: 16px;
   height: 64px;
-  padding: 0 clamp(32px, 4vw, 72px);
+  padding: 0 var(--page-gutter);
   background: var(--sidebar-bg);
   box-shadow: 0 1px 0 var(--card-border), 0 6px 20px rgba(36, 31, 26, 0.04);
 }
@@ -218,7 +219,7 @@ h2 { font-family: var(--display); font-size: 16px; font-weight: 600; margin: 0; 
 
 .main-content {
   flex: 1;
-  padding: 28px clamp(32px, 4vw, 72px) 72px;
+  padding: 28px var(--page-gutter) 72px;
   min-width: 0;
 }
 
@@ -267,7 +268,6 @@ h2 { font-family: var(--display); font-size: 16px; font-weight: 600; margin: 0; 
   color: var(--text-secondary);
   font-size: 13.5px;
   line-height: 1.5;
-  max-width: 720px;
   margin: 0 0 16px;
 }
 
@@ -337,7 +337,7 @@ h2 { font-family: var(--display); font-size: 16px; font-weight: 600; margin: 0; 
 
 .table-wrap {
   background: var(--card);
-  border-radius: var(--radius-lg);
+  border-radius: 0; /* square corners */
   box-shadow: var(--shadow);
   overflow-x: auto;
 }
@@ -480,7 +480,6 @@ tbody tr:not(:last-child) td { border-bottom: 1px solid var(--card-border); }
 
 .search-row { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
 .search-row .search-input { margin-bottom: 18px; }
-.search-by { margin-bottom: 18px; }
 .log-detail { color: var(--text-secondary); font-size: 12.5px; white-space: normal; word-break: break-word; min-width: 220px; max-width: 380px; }
 
 /* ---------------- Dialog ---------------- */
@@ -550,3 +549,60 @@ tbody tr:not(:last-child) td { border-bottom: 1px solid var(--card-border); }
 #password-form input + input { margin-top: 0; }
 #password-form .subtitle { margin-bottom: 0; }
 .or a { color: inherit; text-decoration: underline; }
+
+/* Activity log: the reason a step didn't work sits under its pill and wraps instead of running off the table. */
+td.log-result { white-space: normal; min-width: 240px; }
+td.log-result .hint { display: block; margin-top: 4px; }
+
+/* Reconcile: one tab per outcome; the count sits in a small badge, tabs with problems in them get a warning tint, empty tabs are quieter. */
+.recon-tabs { flex-wrap: wrap; }
+.recon-tabs .tab-count { display: inline-block; min-width: 1.6em; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: var(--card-border); font-size: 12px; text-align: center; }
+.recon-tabs .subtab.has-issues .tab-count { background: var(--warning-soft); color: var(--warning); font-weight: 700; }
+.recon-tabs .subtab.empty { opacity: 0.55; }
+
+/* "A new version of the admin portal is ready. [Reload]" - floats at the bottom of the screen after a deploy. */
+.update-bar {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 60;
+  display: flex; align-items: center; gap: 14px;
+  background: var(--card); border: 1px solid var(--card-border); box-shadow: var(--shadow);
+  border-radius: 999px; padding: 8px 8px 8px 20px; font-size: 14px; font-weight: 500; white-space: nowrap;
+}
+.update-bar.hidden { display: none; }
+
+/* ---------------- Tickets ---------------- */
+.nav-count {
+  margin-left: auto;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--gold);
+  color: #241F1A;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+#tickets-body tr { cursor: pointer; }
+#tickets-body tr:hover td { background: var(--bg-elevated); }
+.ticket-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px; border: none; background: none; padding: 0; font: inherit; color: var(--gold-text); cursor: pointer; }
+.ticket-title { margin-bottom: 4px; }
+.ticket-thread { display: flex; flex-direction: column; gap: 12px; margin: 18px 0; }
+.ticket-msg { max-width: 720px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--bg-elevated); box-shadow: inset 0 0 0 1.5px var(--card-border); }
+.ticket-msg.from-team { background: var(--gold-soft); box-shadow: none; align-self: flex-end; }
+.ticket-msg-head { display: flex; justify-content: space-between; gap: 16px; font-size: 12.5px; color: var(--text-muted); margin-bottom: 6px; }
+.ticket-msg-head b { color: var(--text-secondary); }
+.ticket-msg-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-reply {
+  width: 100%;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1.5px solid var(--card-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  resize: vertical;
+  margin: 6px 0 10px;
+}
+.ticket-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.field-label { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+/* The tech person sees only the Tickets page. */
+.tech-mode .nav-item[data-page]:not([data-page="tickets"]) { display: none; }

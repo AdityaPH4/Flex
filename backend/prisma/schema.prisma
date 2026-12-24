@@ -73,6 +73,7 @@ model Employee {
   transactions        BenefitTransaction[]
   vouchers            Voucher[]
   reconciliationCodes ReconciliationCode[]
+  tickets             SupportTicket[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -154,6 +155,13 @@ model BenefitTransaction {
   // voucher goes back to active, so one voucher can have a void row and a later confirmed one.
   voucherId String?
   voucher   Voucher? @relation(fields: [voucherId], references: [id])
+  billAmount Decimal? @db.Decimal(10, 2) // the bill total the cashier typed when applying a discount voucher (amount = the discount worked out from it); null on every other line
+
+  // The bill this payment belongs to (see BillGroup): everyone paying the same bill number at the same
+  // outlet shares one group and so ONE OTP. A voucher line the cashier applies is in the group too (it shares
+  // the bill's OTP, or opens the bill and creates it). Null only for payments from before groups existed and for a bill with no outlet.
+  groupId String?
+  group   BillGroup? @relation(fields: [groupId], references: [id])
 
   createdAt DateTime @default(now())
 
@@ -162,6 +170,26 @@ model BenefitTransaction {
   @@index([employeeId, occurredAt])
   @@index([periodId])
   @@index([voucherId])
+  @@index([groupId])
+}
+
+// One bill being paid by one or more employees (outlet + bill number, found again for 24 hours): the ONE
+// 6-digit OTP the cashier types into Digitory for the whole bill. Whoever pays the bill - the first person or
+// the fifth - is shown this same code. The code is also written to ReconciliationCode (once, against the
+// first payer's payment), which keeps codes unique per month and feeds the admin's list of every OTP.
+model BillGroup {
+  id         String @id @default(uuid())
+  outletName String
+  billNo     String
+
+  code      String // the bill's one OTP
+  periodKey String // "YYYY-MM" the code was issued in
+
+  createdAt DateTime @default(now())
+
+  transactions BenefitTransaction[]
+
+  @@index([outletName, billNo])
 }
 
 // An employee sets part of their redeemable balance aside as a voucher (multiples of
@@ -182,6 +210,8 @@ model Voucher {
   status    String    @default("active") // active | pending | used | revoked   (expired is derived). pending = applied to a bill at the till, waiting for the cashier's Accept (the owner still sees it as active)
   usedAt    DateTime?
   revokedAt DateTime? // when the employee (or an admin's "Revoke balance") revoked it
+  note      String? // the owner's own reminder of who it's for (max 60 chars); only the owner sees it, never the cashier or the WhatsApp message
+  percent   Int? // null = a fixed voucher used in full; a number = a discount voucher: percent% off one bill, up to `amount` (the ceiling, which is what is held)
 
   transactions BenefitTransaction[] // its use at the till (see BenefitTransaction.voucherId)
 
@@ -249,19 +279,20 @@ model IdempotencyKey {
   createdAt  DateTime @default(now())
 }
 
-// Who did what: one row per API request from the employee app, the cashier
-// screen and the admin dashboard (see lib/eventLog.ts). Kept for 20 days, then
-// deleted by a job that starts with the server. No relation to Employee on
-// purpose: a log row must never block anything.
+// The activity log, for HR and the admin: one row per action taken in the admin portal (signing in,
+// importing or downloading the employee list, revoking a balance...) - never the employee app or the
+// cashier screen (see lib/eventLog.ts). The admin page shows each row as a plain sentence
+// (lib/activityText.ts). Kept for 20 days, then deleted by a job that starts with the server. No relation
+// to Employee on purpose: a log row must never block anything.
 model EventLog {
   id         String   @id @default(uuid())
   at         DateTime @default(now())
-  actor      String   // employee | cashier | admin | anonymous (not signed in, e.g. a failed login)
-  employeeId String?  // set when actor is employee
-  event      String   // "POST /api/me/benefits/transactions"
-  status     Int      // HTTP status the API answered with
-  error      String?  // the API's error code when it refused
-  detail     Json?    // route params + a few facts a handler chose to keep; never request bodies
+  actor      String   // "admin" (older versions also wrote employee | cashier | anonymous; those rows are deleted at start-up)
+  employeeId String?  // unused now (it was set for employee actions)
+  event      String   // the kind of action: "POST /api/admin/employees/import"
+  status     Int      // HTTP status the API answered with (below 400 = it worked)
+  error      String?  // the API's error code when it refused (shown as a plain reason)
+  detail     Json?    // wallet number from the route + the facts the admin route kept (a name, counts, a list name); never request bodies
   ip         String?
 
   @@index([at])
@@ -274,4 +305,51 @@ model AdminCredential {
   email        String   @id
   passwordHash String
   updatedAt    DateTime @updatedAt
+}
+
+// Employee support tickets (BRD BR-33), answered inside Treat on the admin dashboard's Tickets page.
+// HR_BENEFITS goes to HR (the ADMIN_EMAIL admin); TECHNICAL goes to the tech person (TECH_EMAIL).
+// See routes/tickets.ts. HR and department tickets (top-ups) are meant for Zoho Desk, not this table.
+enum TicketCategory {
+  HR_BENEFITS
+  TECHNICAL
+}
+
+enum TicketStatus {
+  OPEN     // waiting for the team
+  ANSWERED // the team replied
+  RESOLVED // closed by the team; the employee raises a new one if needed
+}
+
+model SupportTicket {
+  id         String         @id @default(uuid())
+  number     Int            @unique @default(autoincrement()) // shown as #12
+  employeeId String
+  employee   Employee       @relation(fields: [employeeId], references: [id])
+  category   TicketCategory
+  subject    String
+  status     TicketStatus   @default(OPEN)
+  messages   TicketMessage[]
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt // last activity: a new message, a status or team change
+
+  @@index([employeeId, updatedAt])
+  @@index([category, status, updatedAt])
+}
+
+enum TicketAuthor {
+  EMPLOYEE
+  HR
+  TECH
+}
+
+model TicketMessage {
+  id        String        @id @default(uuid())
+  ticketId  String
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    TicketAuthor  // who wrote it; a team reply is shown as "HR team" / "Tech support", never a person
+  body      String
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
 }

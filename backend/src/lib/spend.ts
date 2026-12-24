@@ -1,6 +1,7 @@
 import { prisma } from "../db";
 import { getOrCreatePeriod } from "./period";
 import { effectiveAllowance, walletEnded } from "./lastDay";
+import { groupForPayment, recordGroupCode } from "./billGroup";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -103,7 +104,11 @@ export async function recordBenefitSpend(input: RecordSpendInput, existingTx?: D
       throw new InsufficientBalanceError();
     }
 
-    return tx.benefitTransaction.create({
+    // Which bill this is, and so which shared OTP / cashier card. Inside this transaction, so a payment that
+    // fails above leaves no bill behind.
+    const bill = await groupForPayment(tx, { outletName: input.outletName ?? null, billNo: input.billNo ?? null });
+
+    const txn = await tx.benefitTransaction.create({
       data: {
         employeeId: input.employeeId,
         periodId: period.id,
@@ -112,11 +117,14 @@ export async function recordBenefitSpend(input: RecordSpendInput, existingTx?: D
         amount: input.amount,
         cashAmount: input.cashAmount ?? null,
         billNo: input.billNo ?? null,
+        groupId: bill?.group.id ?? null,
         occurredAt: input.occurredAt ?? new Date(),
         notes: input.notes ?? null,
         idempotencyKey: input.idempotencyKey,
       },
     });
+    if (bill?.created) await recordGroupCode(tx, bill.group, txn, employee);
+    return txn;
   };
 
   if (existingTx) return run(existingTx);

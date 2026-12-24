@@ -80,17 +80,20 @@ export interface EmployeeCurrentBalance {
  * database - an employee who hasn't opened the app yet this month simply
  * shows their role's default allowance with 0 used, computed on the fly,
  * rather than a dashboard view silently creating hundreds of period rows.
+ * `where` picks the employees (default: the active ones); the export's
+ * "left this month" list needs people who are no longer active.
  */
 export async function listCurrentBalancesForActiveEmployees(
   db: Db,
-  date: Date = new Date()
+  date: Date = new Date(),
+  where: Prisma.EmployeeWhereInput = { active: true }
 ): Promise<EmployeeCurrentBalance[]> {
   const year = date.getFullYear();
   const month = date.getMonth() + 1;
 
   const [employees, periods] = await Promise.all([
     db.employee.findMany({
-      where: { active: true },
+      where,
       include: { role: true, homeOutlet: true },
       orderBy: { name: "asc" },
     }),

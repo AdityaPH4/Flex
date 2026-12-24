@@ -45,6 +45,28 @@ export function verifyAdminToken(token: string): AdminTokenPayload {
   return payload;
 }
 
+// --- tech person tokens (admin dashboard, Tickets page only) -----------
+//
+// Its own shape again (no isAdmin, no sessionId, no cashier role), so it opens nothing but the ticket
+// routes (routes/tickets.ts). Dies when TECH_EMAIL changes or is emptied.
+
+export interface TechTokenPayload {
+  role: "tech";
+  email: string;
+}
+
+export function signTechToken(): string {
+  return jwt.sign({ role: "tech", email: env.techEmail } satisfies TechTokenPayload, env.jwtSecret, {
+    expiresIn: `${env.adminSessionTtlHours}h`,
+  });
+}
+
+export function verifyTechToken(token: string): TechTokenPayload {
+  const payload = jwt.verify(token, env.jwtSecret) as TechTokenPayload;
+  if (payload.role !== "tech" || !env.techEmail || payload.email !== env.techEmail) throw new Error("not a tech token");
+  return payload;
+}
+
 // --- cashier screen tokens ---------------------------------------------
 //
 // Its own token shape again, so neither an employee session nor an admin

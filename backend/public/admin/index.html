@@ -11,6 +11,11 @@
 <link rel="stylesheet" href="/admin/styles.css" />
 </head>
 <body>
+  <!-- Shown when the server has a newer version of this page than the one running in this tab (app.js). -->
+  <div id="update-bar" class="update-bar hidden" role="status">
+    <span>A new version of the admin portal is ready.</span>
+    <button id="update-reload" type="button" class="primary-button">Reload</button>
+  </div>
 
   <!-- ================= LOGIN ================= -->
   <div id="login-screen" class="login-screen">
@@ -64,10 +69,12 @@
         <button class="nav-item" data-page="revoke"><i class="ti ti-wallet-off"></i>Revoke balance</button>
         <button class="nav-item" data-page="import-export"><i class="ti ti-file-import"></i>Import / Export</button>
         <button class="nav-item" data-page="reconcile"><i class="ti ti-refresh"></i>Reconcile</button>
+        <button class="nav-item" data-page="tickets"><i class="ti ti-lifebuoy"></i>Tickets<span id="tickets-count" class="nav-count hidden"></span></button>
         <button class="nav-item" data-page="events"><i class="ti ti-list-details"></i>Activity log</button>
         <button id="nav-update-balance" class="nav-item hidden" data-page="update-balance"><i class="ti ti-coin"></i>Update balance</button>
       </nav>
-      <button id="password-open" class="nav-item"><i class="ti ti-key"></i>Change password</button>
+      <!-- HIDDEN on request (2026-12-03) until the admin asks to unhide: remove "hidden" below. -->
+      <button id="password-open" class="nav-item hidden"><i class="ti ti-key"></i>Change password</button>
       <button id="logout-button" class="nav-item nav-item-signout"><i class="ti ti-logout"></i>Sign out</button>
     </aside>
 
@@ -77,17 +84,13 @@
         <header class="page-header"><h1>Employees</h1></header>
         <div class="panel">
           <div class="search-row">
-            <input type="text" id="employees-search" class="search-input" placeholder="Search by employee code" />
-            <div class="subtab-row search-by" role="group" aria-label="Search by">
-              <button type="button" class="subtab active" data-search-by="code">Employee code</button>
-              <button type="button" class="subtab" data-search-by="name">Name</button>
-            </div>
+            <input type="text" id="employees-search" class="search-input" placeholder="Search by name or wallet number" autocomplete="off" />
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Name</th><th>Code</th><th title="Last working day">LWD</th><th>Email</th><th>Phone</th><th>Role</th><th>Outlet</th>
+                  <th>Name</th><th>Wallet</th><th title="Last working day">LWD</th><th>Email</th><th>Phone</th><th>Role</th><th>Outlet</th>
                   <th>Allowance</th><th>Limit</th><th>OTP</th><th>Valid From</th><th>Valid To</th>
                   <th>Grade</th><th>DOJ</th><th>Used</th><th>Remaining</th>
                 </tr>
@@ -124,7 +127,7 @@
 
         <div class="panel">
           <h2 class="panel-title">Revoked Balance This Month</h2>
-          <p class="hint">Employees whose remaining balance was revoked this month (they are signed out and can't sign in again this month).</p>
+          <p class="hint">Employees whose remaining balance was revoked this month (they are signed out and can't sign in until the balance is unrevoked).</p>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Wallet #</th><th>Name</th><th>Revoked on</th><th></th></tr></thead>
@@ -138,17 +141,17 @@
       <section id="page-revoke" class="page hidden">
         <header class="page-header"><h1>Revoke balance</h1></header>
         <div class="panel">
-          <p class="hint">Search by name or employee code, then revoke what is left of this month's balance. The employee is also signed out of the app on every phone and can't sign in again this month.</p>
-          <input type="text" id="revoke-search" class="search-input" placeholder="Search by name or employee code" autocomplete="off" />
+          <p class="hint">Search by name or wallet number, then revoke what is left of this month's balance. The employee is also signed out of the app on every phone and can't sign in until the balance is unrevoked.</p>
+          <input type="text" id="revoke-search" class="search-input" placeholder="Search by name or wallet number" autocomplete="off" />
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Name</th><th>Code</th><th title="Last working day">LWD</th><th>Used</th><th>Remaining</th><th></th></tr>
+                <tr><th>Name</th><th>Wallet</th><th title="Last working day">LWD</th><th>Used</th><th>Remaining</th><th></th></tr>
               </thead>
               <tbody id="revoke-body"></tbody>
             </table>
           </div>
-          <p id="revoke-empty" class="empty-state">Type a name or employee code to find someone.</p>
+          <p id="revoke-empty" class="empty-state">Type a name or wallet number to find someone.</p>
         </div>
       </section>
 
@@ -160,8 +163,18 @@
 
         <div class="panel">
           <h2 class="panel-title">Export</h2>
-          <p class="hint">Downloads every active employee with this month's allowance as an Excel file - the template to edit and re-upload.</p>
-          <button id="export-button" class="secondary-button"><i class="ti ti-file-download"></i>Export employees</button>
+          <p class="hint">Pick which employees to download as an Excel file. Every list has the same columns as the import, so it can be edited and uploaded again.</p>
+          <div class="reconcile-actions">
+            <select id="export-category" class="search-input">
+              <option value="all">All employees</option>
+              <option value="joiners">New joiners</option>
+              <option value="leavers">Left this month</option>
+              <option value="revoked">Revoked this month</option>
+            </select>
+            <button id="export-button" class="secondary-button"><i class="ti ti-file-download"></i>Export</button>
+          </div>
+          <p id="export-hint" class="hint"></p>
+          <p id="export-message" class="error hidden"></p>
         </div>
 
         <div class="panel">
@@ -229,13 +242,13 @@
       <section id="page-reconcile" class="page hidden">
         <header class="page-header">
           <h1>Reconcile</h1>
-          <p class="subtitle">Upload the Digitory ledger export - matched by bill number (several employees can split one bill), squared off against the amounts we recorded for that bill.</p>
+          <p class="subtitle">Upload Digitory's Discount Report (CSV). Each order's Discount Comment should hold the Treat OTP: the order is matched to the Treat bill with that OTP, and its Discount Amount is compared with what Treat recorded for that bill.</p>
         </header>
 
         <div class="panel">
           <div class="reconcile-actions">
             <label class="secondary-button file-button">
-              <i class="ti ti-file-upload"></i>Import Digitory ledger
+              <i class="ti ti-file-upload"></i>Upload Discount Report
               <input type="file" id="reconcile-file-input" accept=".csv" class="visually-hidden" />
             </label>
             <span id="reconcile-filename" class="hint"></span>
@@ -245,37 +258,34 @@
           <p id="reconcile-error" class="error hidden"></p>
 
           <div id="reconcile-summary" class="reconcile-summary hidden">
-            <span class="pill pill-success"><span id="reconcile-matched-count">0</span> reconciled</span>
-            <span class="pill pill-warning"><span id="reconcile-unmatched-count">0</span> unreconciled</span>
+            <span class="pill pill-success"><span id="reconcile-matched-count">0</span> matched</span>
+            <span class="pill pill-warning"><span id="reconcile-look-count">0</span> flagged</span>
+            <span class="pill"><span id="reconcile-nootp-count">0</span> without an OTP</span>
+            <span class="pill pill-warning"><span id="reconcile-missing-count">0</span> missing from Digitory</span>
           </div>
+          <p id="reconcile-totals" class="hint hidden"></p>
 
-          <div id="reconcile-subtabs" class="subtab-row hidden">
-            <button type="button" class="subtab active" data-subtab="reconciled">Reconciled</button>
-            <button type="button" class="subtab" data-subtab="unreconciled">Unreconciled</button>
-          </div>
+          <div id="reconcile-subtabs" class="subtab-row recon-tabs hidden"></div>
+          <p id="reconcile-tab-hint" class="hint hidden"></p>
 
           <div class="table-wrap">
             <table>
-              <thead><tr>
-                <th>Bill No</th><th>Wallet #</th><th>Employee</th><th>Ledger Amount</th><th>Our Amount</th>
-                <th>Event</th><th>Date</th><th>Status</th><th>Reason</th>
-              </tr></thead>
+              <thead id="reconcile-head"></thead>
               <tbody id="reconcile-body"></tbody>
             </table>
           </div>
-          <p id="reconcile-empty" class="empty-state">Import a CSV to get started.</p>
+          <p id="reconcile-empty" class="empty-state">Upload a Discount Report to get started.</p>
         </div>
       </section>
 
       <section id="page-events" class="page hidden">
         <header class="page-header">
           <h1>Activity log</h1>
-          <p class="subtitle">Everything employees, the cashier and the admin do in the system, newest first. Entries are kept for 20 days.</p>
+          <p class="subtitle">What has been done in this admin portal - signing in, importing or downloading the employee list, revoking balances and so on - newest first. What employees do in the app or the cashier does at the till is not shown here. Entries are kept for 20 days.</p>
         </header>
         <div class="panel">
           <div class="search-row">
-            <input type="text" id="events-employee" class="search-input" placeholder="Employee code" autocomplete="off" />
-            <input type="text" id="events-event" class="search-input" placeholder="Event, e.g. transactions or reject" autocomplete="off" />
+            <input type="text" id="events-search" class="search-input" placeholder="Search, e.g. revoked, imported, an employee's name" autocomplete="off" />
             <select id="events-days" class="search-input">
               <option value="1">Last 24 hours</option>
               <option value="3">Last 3 days</option>
@@ -285,12 +295,47 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Time (IST)</th><th>Who</th><th>Event</th><th>Result</th><th>Details</th><th>IP</th></tr></thead>
+              <thead><tr><th>When</th><th>What happened</th><th>Result</th></tr></thead>
               <tbody id="events-body"></tbody>
             </table>
           </div>
-          <p id="events-empty" class="empty-state hidden">Nothing logged for these filters.</p>
-          <button id="events-more" class="secondary-button hidden" type="button">Load older</button>
+          <p id="events-empty" class="empty-state hidden">Nothing has been done in the admin portal in this period.</p>
+        </div>
+      </section>
+
+      <section id="page-tickets" class="page hidden">
+        <header class="page-header">
+          <h1>Tickets</h1>
+          <p id="tickets-subtitle" class="subtitle">Questions employees raised from the Help tab of the app. Your reply appears in their app, signed by the team, not by you. Mark a ticket resolved when it is done.</p>
+        </header>
+        <div id="tickets-list-panel" class="panel">
+          <div id="tickets-filter" class="subtab-row">
+            <button type="button" class="subtab active" data-status="open">Open</button>
+            <button type="button" class="subtab" data-status="answered">Answered</button>
+            <button type="button" class="subtab" data-status="resolved">Resolved</button>
+            <button type="button" class="subtab" data-status="all">All</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Employee</th><th>Type</th><th>Subject</th><th>Status</th><th>Last update</th></tr></thead>
+              <tbody id="tickets-body"></tbody>
+            </table>
+          </div>
+          <p id="tickets-empty" class="empty-state hidden">No tickets here.</p>
+        </div>
+        <div id="ticket-panel" class="panel hidden">
+          <button type="button" id="ticket-back" class="link-button ticket-back"><i class="ti ti-arrow-left"></i> All tickets</button>
+          <h2 id="ticket-title" class="ticket-title"></h2>
+          <p id="ticket-meta" class="hint"></p>
+          <div id="ticket-thread" class="ticket-thread"></div>
+          <label for="ticket-reply" class="field-label">Reply</label>
+          <textarea id="ticket-reply" class="ticket-reply" maxlength="2000" rows="4" placeholder="Write a reply to the employee"></textarea>
+          <p id="ticket-error" class="error hidden"></p>
+          <div class="ticket-actions">
+            <button type="button" id="ticket-send" class="primary-button"><i class="ti ti-send"></i>Send reply</button>
+            <button type="button" id="ticket-resolve" class="secondary-button"><i class="ti ti-circle-check"></i>Mark resolved</button>
+            <button type="button" id="ticket-move" class="secondary-button"><i class="ti ti-arrows-exchange"></i><span></span></button>
+          </div>
         </div>
       </section>
 

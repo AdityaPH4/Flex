@@ -14,6 +14,7 @@ import { authRouter } from "./routes/auth";
 import { meRouter } from "./routes/me";
 import { adminRouter } from "./routes/admin";
 import { cashierRouter } from "./routes/cashier";
+import { meTicketsRouter, staffTicketsRouter } from "./routes/tickets";
 import { eventLogger, startEventLogPruning } from "./lib/eventLog";
 
 // Last-resort safety net for anything that still manages to reject outside
@@ -41,7 +42,10 @@ app.use(express.json({ limit: "5mb" }));
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 app.use("/auth", authRouter);
+app.use("/api/me", meTicketsRouter); // only /api/me/tickets*; checks the session itself, per route
 app.use("/api/me", meRouter);
+// Before adminRouter: /api/admin/tickets* takes the tech person's token too, nothing else under /api/admin does.
+app.use("/api/admin", staffTicketsRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/cashier", cashierRouter);
 

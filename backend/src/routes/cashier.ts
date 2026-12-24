@@ -8,8 +8,7 @@ import { OUTLET_NAMES } from "../lib/outlets";
 import { roundMoney } from "../lib/money";
 import { startOfDayIST } from "../lib/istDay";
 import { requireCashier } from "../middleware/cashierAuth";
-import { setLog } from "../lib/eventLog";
-import { redeemVoucher, OPEN_BILL_MAX_AGE_MS } from "../lib/voucher";
+import { redeemVoucher, previewDiscount, OPEN_BILL_MAX_AGE_MS } from "../lib/voucher";
 import type { Prisma } from "@prisma/client";
 
 // The till-side screen (backend/public/cashier). It shows each bill the moment
@@ -85,7 +84,6 @@ cashierRouter.post("/login", (req, res) => {
   }
 
   failedLogins.delete(key);
-  setLog(res, { actor: "cashier" });
   res.json({ token: signCashierToken(), expiresInDays: env.cashierSessionTtlDays });
 });
 
@@ -94,7 +92,7 @@ cashierRouter.get("/outlets", requireCashier, (_req, res) => {
 });
 
 type PayerRow = Prisma.BenefitTransactionGetPayload<{
-  include: { employee: { select: { name: true; employeeCode: true } }; reconciliationCodes: true };
+  include: { employee: { select: { name: true; employeeCode: true } }; reconciliationCodes: true; group: true; voucher: { select: { percent: true } } };
 }>;
 
 // One line on a bill's card: an employee's payment, or a voucher applied to the bill
@@ -107,7 +105,9 @@ const payerOf = (t: PayerRow) => ({
   employeeName: t.employee.name,
   employeeCode: t.employee.employeeCode,
   voucher: !!t.voucherId,
-  code: t.reconciliationCodes[0]?.code ?? null,
+  percent: t.voucher?.percent ?? null, // a discount voucher line: percent% of billAmount (amount = the discount)
+  billAmount: t.billAmount === null ? null : Number(t.billAmount),
+  code: t.group?.code ?? t.reconciliationCodes[0]?.code ?? null, // the bill's one OTP (a voucher line is on the bill too)
   amount: Number(t.amount),
   accepted: !!t.acceptedAt,
   createdAt: t.createdAt.toISOString(),
@@ -181,6 +181,8 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
           // The OTP the employee's app generated for this payment (the cashier
           // types it into Digitory); null for the second or so before it exists.
           reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 },
+          group: true,
+          voucher: { select: { percent: true } },
         },
         orderBy: { createdAt: "asc" },
       })
@@ -195,10 +197,14 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
   const payments = [...bills.entries()]
     .map(([id, list]) => {
       const payers = list.map(payerOf);
+      // The card's one OTP: the bill's shared code (voucher lines are on the bill too and share it).
+      const groups = new Map(list.flatMap((t) => (t.group ? [[t.group.id, t.group] as const] : [])));
+      const group = groups.size === 1 ? [...groups.values()][0] : null;
       return {
         id,
         billNo: list[0].billNo,
         outlet: list[0].outletName,
+        code: group?.code ?? null,
         amount: roundMoney(payers.reduce((n, p) => n + p.amount, 0)),
         createdAt: payers[0].createdAt, // first payer
         lastAt: payers[payers.length - 1].createdAt, // latest payer
@@ -237,7 +243,6 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
       include: { employee: { select: { employeeCode: true } } },
     });
     if (!t) return "not_found" as const;
-    setLog(res, { detail: { billNo: t.billNo, amount: Number(t.amount), wallet: t.employee.employeeCode } });
     // Once accepted, the employee has already seen "Payment successful" - too late to reject.
     if (t.acceptedAt) return "already_accepted" as const;
     const voided = await tx.benefitTransaction.updateMany({
@@ -290,15 +295,49 @@ cashierRouter.post("/vouchers/apply", requireCashier, async (req, res) => {
 
   const result = await redeemVoucher(code, { billNo, outletName: outlet });
   if ("error" in result) {
-    setLog(res, { detail: { billNo } });
     return res.status(result.error === "voucher_not_found" ? 404 : 409).json({ error: result.error });
   }
   const row = await prisma.benefitTransaction.findUniqueOrThrow({
     where: { id: result.txnId },
-    include: { employee: { select: { name: true, employeeCode: true } }, reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 } },
+    include: { employee: { select: { name: true, employeeCode: true } }, reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 }, group: true, voucher: { select: { percent: true } } },
   });
-  setLog(res, { detail: { billNo, voucherId: row.voucherId, amount: Number(row.amount), wallet: row.employee.employeeCode } });
   console.log(`[cashier] voucher ${row.voucherId} applied to bill ${billNo} (${row.amount})`);
+  res.json({ payment: payerOf(row) });
+});
+
+// Discount vouchers (percent% off one bill, up to a ceiling): the cashier types the bill number, the
+// bill total and the code; the discount is worked out here (lib/discount.ts). It joins the bill like a
+// voucher and, like one, is only spent on Accept. One per bill, and never more than the bill.
+const billAmountSchema = z.coerce.number().positive().multipleOf(0.01).max(1_000_000);
+const voucherErrorStatus = (e: string) => (e === "voucher_not_found" ? 404 : 409);
+
+cashierRouter.get("/vouchers/:code/discount", requireCashier, async (req, res) => {
+  const code = z.string().regex(/^\d{6}$/).safeParse(req.params.code);
+  const billAmount = billAmountSchema.safeParse(req.query.billAmount);
+  if (!code.success || !billAmount.success) return res.status(400).json({ error: "invalid_body" });
+  const result = await previewDiscount(code.data, billAmount.data);
+  if ("error" in result) return res.status(voucherErrorStatus(result.error)).json({ error: result.error });
+  res.json(result);
+});
+
+const applyDiscountSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/),
+  billNo: z.string().trim().regex(/^\d{8}$/),
+  billAmount: billAmountSchema,
+  outlet: z.string().trim().min(1).max(120), // needed: one discount per bill is checked on the outlet's bill
+});
+
+cashierRouter.post("/vouchers/apply-discount", requireCashier, async (req, res) => {
+  const parsed = applyDiscountSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  const { code, billNo, billAmount, outlet } = parsed.data;
+  const result = await redeemVoucher(code, { billNo, outletName: outlet, billAmount });
+  if ("error" in result) return res.status(voucherErrorStatus(result.error)).json({ error: result.error });
+  const row = await prisma.benefitTransaction.findUniqueOrThrow({
+    where: { id: result.txnId },
+    include: { employee: { select: { name: true, employeeCode: true } }, reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 }, group: true, voucher: { select: { percent: true } } },
+  });
+  console.log(`[cashier] discount voucher ${row.voucherId} applied to bill ${billNo} (${row.amount} of ${billAmount})`);
   res.json({ payment: payerOf(row) });
 });
 
@@ -327,13 +366,16 @@ cashierRouter.post("/payments/accept", requireCashier, async (req, res) => {
       // (Not "pending" = a line from before vouchers waited for Accept: already settled, nothing to move.)
       const used = await tx.voucher.updateMany({ where: { id: t.voucherId, status: "pending" }, data: { status: "used", usedAt: now } });
       if (used.count === 0) continue;
+      // A fixed voucher held exactly its line. A discount voucher held its whole ceiling but spends only the
+      // discount: the rest of the ceiling goes back to the owner's redeemable balance.
+      const v = await tx.voucher.findUniqueOrThrow({ where: { id: t.voucherId }, select: { amount: true, percent: true } });
+      const release = v.percent === null ? t.amount : v.amount;
       await tx.$executeRaw`
-        UPDATE "BenefitPeriod" SET held = GREATEST(held - ${t.amount}, 0), used = used + ${t.amount}, "updatedAt" = now() WHERE id = ${t.periodId}
+        UPDATE "BenefitPeriod" SET held = GREATEST(held - ${release}, 0), used = used + ${t.amount}, "updatedAt" = now() WHERE id = ${t.periodId}
       `;
     }
     return accepted;
   });
-  setLog(res, { detail: { payments: parsed.data.ids.length, accepted: count } });
   res.json({ accepted: count });
 });
 
@@ -364,6 +406,8 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
     include: {
       employee: { select: { name: true, employeeCode: true } },
       reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 },
+      group: true,
+      voucher: { select: { percent: true } },
     },
     orderBy: { createdAt: "desc" },
     take: MAX_TRANSACTIONS + 1,
@@ -373,7 +417,7 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
   const transactions = rows.slice(0, MAX_TRANSACTIONS).map((t) => {
     return {
       id: t.id,
-      code: t.reconciliationCodes[0]?.code ?? null,
+      code: t.group?.code ?? t.reconciliationCodes[0]?.code ?? null,
       employeeName: t.employee.name,
       employeeCode: t.employee.employeeCode,
       voucher: !!t.voucherId,

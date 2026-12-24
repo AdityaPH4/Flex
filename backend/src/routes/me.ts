@@ -8,12 +8,12 @@ import { getOrCreatePeriod } from "../lib/period";
 import { recordBenefitSpend, InsufficientBalanceError, WalletNotValidError, EmployeeInactiveError } from "../lib/spend";
 import { roundMoney } from "../lib/money";
 import { effectiveAllowance, walletEnded } from "../lib/lastDay";
-import { createVoucher, revokeVoucher, voucherView, VOUCHER_STEP } from "../lib/voucher";
-import { setLog } from "../lib/eventLog";
+import { createVoucher, revokeVoucher, voucherView, VOUCHER_STEP, VOUCHER_NOTE_MAX, OPEN_BILL_MAX_AGE_MS } from "../lib/voucher";
+import { DISCOUNT_STEP } from "../lib/discount";
 import type { Prisma } from "@prisma/client";
 
 type TransactionWithOutlet = Prisma.BenefitTransactionGetPayload<{
-  include: { outlet: true; reconciliationCodes: true };
+  include: { outlet: true; reconciliationCodes: true; group: true };
 }>;
 
 export const meRouter = Router();
@@ -82,6 +82,36 @@ const listTransactionsQuerySchema = z.object({
   cursor: z.string().uuid().optional(),
 });
 
+// One payment as the app shows it (History, Home, "Payment in progress").
+const transactionView = (t: TransactionWithOutlet) => ({
+  id: t.id,
+  outlet: t.outlet?.name ?? t.outletName ?? "TOIT",
+  amount: Number(t.amount),
+  cashAmount: t.cashAmount != null ? Number(t.cashAmount) : null,
+  billNo: t.billNo,
+  occurredAt: t.occurredAt,
+  notes: t.notes,
+  voucher: !!t.voucherId, // paid with a voucher of this employee's, applied by the cashier
+  status: t.status,
+  reconciliationCode: t.voucherId ? null : t.group?.code ?? t.reconciliationCodes[0]?.code ?? null, // one OTP per bill; a voucher line has none (only the voucher's code)
+});
+
+// Everyone paying the same bill as this payment (same outlet + bill number, the cashier board's 24-hour
+// window): who, how much, and the bill's total - what the cashier's card shows. Voucher lines are included
+// (they are on the card too), flagged.
+async function billOf(t: { billNo: string | null; outletName: string | null }, viewerId: string) {
+  if (!t.billNo) return null;
+  const lines = await prisma.benefitTransaction.findMany({
+    where: { status: "confirmed", billNo: t.billNo, outletName: t.outletName, createdAt: { gt: new Date(Date.now() - OPEN_BILL_MAX_AGE_MS) } },
+    include: { employee: { select: { name: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  return {
+    total: roundMoney(lines.reduce((n, l) => n + Number(l.amount), 0)),
+    payers: lines.map((l) => ({ name: l.employee.name, amount: Number(l.amount), you: l.employeeId === viewerId, voucher: !!l.voucherId })),
+  };
+}
+
 meRouter.get("/benefits/transactions", async (req: AuthedRequest, res) => {
   const parsed = listTransactionsQuerySchema.safeParse(req.query);
   if (!parsed.success) {
@@ -99,6 +129,7 @@ meRouter.get("/benefits/transactions", async (req: AuthedRequest, res) => {
     where,
     include: {
       outlet: true,
+      group: true,
       // Most recent code only - a transaction can have more than one if the
       // person tapped "New code" again, but the history view only ever
       // wants to show the one that's actually still valid to read out.
@@ -113,20 +144,28 @@ meRouter.get("/benefits/transactions", async (req: AuthedRequest, res) => {
   const page = hasMore ? rows.slice(0, limit) : rows;
 
   res.json({
-    transactions: page.map((t: TransactionWithOutlet) => ({
-      id: t.id,
-      outlet: t.outlet?.name ?? t.outletName ?? "TOIT",
-      amount: Number(t.amount),
-      cashAmount: t.cashAmount != null ? Number(t.cashAmount) : null,
-      billNo: t.billNo,
-      occurredAt: t.occurredAt,
-      notes: t.notes,
-      voucher: !!t.voucherId, // paid with a voucher of this employee's, applied by the cashier
-      status: t.status,
-      reconciliationCode: t.reconciliationCodes[0]?.code ?? null,
-    })),
+    transactions: page.map(transactionView),
     nextCursor: hasMore ? page[page.length - 1].id : null,
   });
+});
+
+// The employee's own payments the cashier hasn't answered yet (neither accepted nor rejected):
+// the app shows them as "Payment in progress" on Home. Same 24-hour cap as the cashier board, so
+// a payment nobody ever answered (or one from before "Accept" existed) doesn't stay here forever.
+meRouter.get("/benefits/transactions/in-progress", async (req: AuthedRequest, res) => {
+  const rows = await prisma.benefitTransaction.findMany({
+    where: {
+      employeeId: req.auth!.employeeId,
+      status: "confirmed",
+      voucherId: null,
+      acceptedAt: null,
+      createdAt: { gt: new Date(Date.now() - OPEN_BILL_MAX_AGE_MS) },
+    },
+    include: { outlet: true, group: true, reconciliationCodes: { orderBy: { createdAt: "desc" }, take: 1 } },
+    orderBy: { createdAt: "desc" },
+  });
+  res.set("Cache-Control", "no-store");
+  res.json({ transactions: rows.map(transactionView) });
 });
 
 // Where is this payment at the till? The app checks while it shows "Payment in
@@ -135,7 +174,9 @@ meRouter.get("/benefits/transactions/:id/status", async (req: AuthedRequest, res
   const t = await prisma.benefitTransaction.findUnique({ where: { id: req.params.id } });
   if (!t || t.employeeId !== req.auth!.employeeId) return res.status(404).json({ error: "transaction_not_found" });
   res.set("Cache-Control", "no-store");
-  res.json({ id: t.id, status: t.status, accepted: !!t.acceptedAt });
+  // `bill`: who else is paying this bill and the bill's total, refreshed on every check.
+  const bill = t.status === "confirmed" && !t.acceptedAt ? await billOf(t, req.auth!.employeeId) : null;
+  res.json({ id: t.id, status: t.status, accepted: !!t.acceptedAt, bill });
 });
 
 // 1,000,000 rupees is already far beyond any plausible single purchase at a
@@ -169,7 +210,6 @@ meRouter.post("/benefits/transactions", async (req: AuthedRequest, res) => {
     return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() });
   }
   const body = parsed.data;
-  setLog(res, { detail: { outlet: body.outletName, billNo: body.billNo, amount: body.amount, cashAmount: body.cashAmount } });
 
   try {
     const txn = await recordBenefitSpend({
@@ -183,7 +223,6 @@ meRouter.post("/benefits/transactions", async (req: AuthedRequest, res) => {
       occurredAt: body.occurredAt ? new Date(body.occurredAt) : new Date(),
       idempotencyKey: body.idempotencyKey,
     });
-    setLog(res, { detail: { transactionId: txn.id } });
     const period = await getOrCreatePeriod(prisma, req.auth!.employeeId, txn.occurredAt);
     const lwd = (await prisma.employee.findUniqueOrThrow({ where: { id: req.auth!.employeeId }, select: { lastWorkingDay: true } })).lastWorkingDay;
     const used = Number(period.used);
@@ -223,14 +262,15 @@ meRouter.post("/benefits/transactions", async (req: AuthedRequest, res) => {
 // Part of the redeemable balance, set aside under a 6-digit code someone else can use
 // at the till (lib/voucher.ts). The employee creates, lists and revokes their own here.
 
-const createVoucherSchema = z.object({
-  amount: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_SANE_AMOUNT)
-    .refine((n) => n % VOUCHER_STEP === 0, `amount must be a multiple of ${VOUCHER_STEP}`),
-});
+// A fixed voucher: amount in VOUCHER_STEP multiples. A discount voucher (percent given): percent% off one
+// bill, up to amount, which moves in DISCOUNT_STEP multiples.
+const createVoucherSchema = z
+  .object({
+    amount: z.number().int().positive().max(MAX_SANE_AMOUNT),
+    percent: z.number().int().min(1).max(100).optional(),
+    note: z.string().trim().max(VOUCHER_NOTE_MAX).optional(), // who it's for, the owner's own reminder
+  })
+  .refine((b) => b.amount % (b.percent === undefined ? VOUCHER_STEP : DISCOUNT_STEP) === 0, "amount is not a whole step");
 
 meRouter.get("/benefits/vouchers", async (req: AuthedRequest, res) => {
   const rows = await prisma.voucher.findMany({
@@ -238,8 +278,17 @@ meRouter.get("/benefits/vouchers", async (req: AuthedRequest, res) => {
     orderBy: { createdAt: "desc" },
     take: 100,
   });
+  // The lines the cashier has put pending vouchers on (same 24-hour window as the cashier board).
+  const pendingIds = rows.filter((v) => v.status === "pending").map((v) => v.id);
+  const lines = pendingIds.length
+    ? await prisma.benefitTransaction.findMany({
+        where: { voucherId: { in: pendingIds }, status: "confirmed", acceptedAt: null, createdAt: { gt: new Date(Date.now() - OPEN_BILL_MAX_AGE_MS) } },
+        select: { voucherId: true, billNo: true, outletName: true },
+      })
+    : [];
+  const lineOf = new Map(lines.map((l) => [l.voucherId, l]));
   res.set("Cache-Control", "no-store");
-  res.json({ vouchers: rows.map(voucherView) });
+  res.json({ vouchers: rows.map((v) => voucherView(v, lineOf.get(v.id))) });
 });
 
 meRouter.post("/benefits/vouchers", async (req: AuthedRequest, res) => {
@@ -248,8 +297,7 @@ meRouter.post("/benefits/vouchers", async (req: AuthedRequest, res) => {
     return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() });
   }
   try {
-    const voucher = await createVoucher(req.auth!.employeeId, parsed.data.amount);
-    setLog(res, { detail: { voucherId: voucher.id, amount: parsed.data.amount } });
+    const voucher = await createVoucher(req.auth!.employeeId, parsed.data.amount, parsed.data.note, parsed.data.percent);
     res.status(201).json({ voucher: voucherView(voucher) });
   } catch (err) {
     // Same answers (and codes) as a till payment, so the app's existing handling reads the same way.
@@ -309,6 +357,15 @@ meRouter.post("/benefits/reconciliation-code", async (req: AuthedRequest, res) =
     });
     if (!txn || txn.employeeId !== employee.id) {
       return res.status(404).json({ error: "transaction_not_found" });
+    }
+    if (txn.groupId) {
+      // One OTP per bill: nothing new is issued, the app just gets the bill's code.
+      const g = await prisma.billGroup.findUniqueOrThrow({ where: { id: txn.groupId } });
+      return res.status(201).json({
+        code: g.code,
+        expiresAt: new Date(Date.now() + env.reconciliationCodeTtlSeconds * 1000),
+        expiresInSeconds: env.reconciliationCodeTtlSeconds,
+      });
     }
     context =
       context ??

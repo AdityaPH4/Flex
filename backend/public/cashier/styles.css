@@ -339,15 +339,31 @@ body.on-main { min-height: 0; overflow: hidden; }
 .bill-line strong { font-size: clamp(15px, min(3vh, 2.4vw), 26px); font-weight: 700; line-height: 1.15; }
 .bill-line span { font-size: clamp(12px, min(2.3vh, 1.9vw), 19px); color: var(--text-2); font-weight: 500; }
 
+/* Top of the card: amount + bill on the left, the bill's one OTP on the right (it drops below the amount if the card is too narrow for both). */
+.top-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 16px; min-width: 0; }
+.top-main { display: flex; flex-direction: column; gap: clamp(3px, 0.9vh, 9px); min-width: 0; }
+.bill-otp { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; background: var(--gold-soft); color: var(--gold-text); border-radius: 14px; padding: 4px 14px 6px; }
+.bill-otp-label { font-size: clamp(10px, min(1.8vh, 1.5vw), 13px); font-weight: 700; letter-spacing: 0.14em; line-height: 1.2; }
+.bill-otp-code { font-family: var(--display); font-weight: 700; letter-spacing: 0.06em; line-height: 1.05; white-space: nowrap; font-size: clamp(24px, min(6.4vh, 5vw), 52px); }
+
 /* Everyone who paid part of this bill. */
 .payers { display: flex; flex-direction: column; gap: 2px; min-height: 0; margin-top: auto; overflow-y: auto; overscroll-behavior: contain; }
+/* When a bill has more payers than fit, the list scrolls, and its scrollbar stays visible (browsers hide a plain
+   one until you touch it, so nobody would know there are more). Chrome and Android use the ::-webkit-scrollbar
+   rules; Firefox gets the standard properties (setting those in Chrome would switch the custom bar off). */
+.payers::-webkit-scrollbar { width: 12px; }
+.payers::-webkit-scrollbar-track { background: var(--gold-soft); border-radius: 8px; }
+.payers::-webkit-scrollbar-thumb { background: var(--gold); border-radius: 8px; border: 2px solid var(--gold-soft); min-height: 32px; }
+@supports not selector(::-webkit-scrollbar) {
+  .payers { scrollbar-width: thin; scrollbar-color: var(--gold) var(--gold-soft); }
+}
 .payer {
   display: flex;
   flex-wrap: wrap; /* on a narrow card the amount drops under the name instead of squeezing it */
   align-items: baseline;
   gap: 8px;
-  padding: clamp(2px, 0.5vh, 5px) 0;
-  font-size: clamp(12px, min(2.4vh, 1.9vw), 19px);
+  padding: clamp(3px, 0.75vh, 8px) 0;
+  font-size: clamp(18px, min(3.6vh, 2.85vw), 28px); /* 1.5x the size it was */
   border-top: 1px solid var(--line);
 }
 .payer-name { flex: 1 1 7em; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -389,7 +405,8 @@ body.on-main { min-height: 0; overflow: hidden; }
     .amount { font-size: clamp(20px, min(12.5cqh, 11.5cqw), 64px); }
     .bill-line strong { font-size: clamp(14px, min(5.8cqh, 5cqw), 26px); }
     .bill-line span { font-size: clamp(12px, min(4.6cqh, 4cqw), 19px); }
-    .payer { font-size: clamp(11px, min(4.6cqh, 3.8cqw), 18px); padding: 0.5cqh 0; }
+    .bill-otp-code { font-size: clamp(20px, min(11cqh, 8cqw), 56px); }
+    .payer { font-size: clamp(16px, min(6.9cqh, 5.7cqw), 27px); padding: 0.75cqh 0; }
     .foot { margin-top: 0; }
     .foot-note { font-size: clamp(11px, min(4.4cqh, 3.6cqw), 17px); }
     .alert .btn.primary {
@@ -502,7 +519,8 @@ body.on-main { min-height: 0; overflow: hidden; }
   .amount { font-size: clamp(20px, 6.2vw, 30px); }
   .bill-line strong { font-size: 15px; }
   .bill-line span { font-size: 12px; }
-  .payer { font-size: 12px; }
+  .bill-otp-code { font-size: 22px; }
+  .payer { font-size: 18px; }
   .alert .btn.primary { font-size: 15px; min-height: 40px; }
   .foot { flex-direction: column; align-items: stretch; gap: 6px; }
   .alert .btn.primary { width: 100%; }
@@ -555,5 +573,10 @@ body.on-main { min-height: 0; overflow: hidden; }
 #reject-extra:not(:empty) { margin-bottom: 16px; }
 #reject-extra input { width: 100%; box-sizing: border-box; text-align: center; font-family: var(--display); font-weight: 700; font-size: 32px; letter-spacing: 0.25em; }
 #reject-extra input.bill { font-size: 22px; letter-spacing: 0.12em; margin-bottom: 10px; }
-#reject-extra input::placeholder { letter-spacing: 0.25em; color: var(--line); }
+#reject-extra input::placeholder { letter-spacing: 0.25em; color: #8A7F72; opacity: 1; } /* was near-invisible (--line); opacity:1 because Firefox fades placeholders */
 .dialog-actions .btn.danger { background: var(--danger); color: #fff; box-shadow: none; font-size: 17px; }
+
+/* Apply a discount voucher: the discount Treat worked out, shown before Apply. */
+.discount-preview { margin: 4px 0 0; min-height: 1.4em; color: var(--text-2); font-size: 17px; }
+.discount-preview b { color: var(--text); font-size: 20px; }
+.payer-sub { margin: -2px 0 4px; text-align: right; color: var(--text-2); font-size: 0.8em; }

@@ -117,7 +117,8 @@
     "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   // A voucher line is named after the voucher's owner, whose wallet it is spent from.
-  const payerName = (p) => (p.voucher ? "Voucher · " : "") + p.employeeName;
+  // A discount voucher line says its percent (its amount is that percent of the bill total the cashier typed).
+  const payerName = (p) => (p.percent != null ? "Discount " + p.percent + "% · " : p.voucher ? "Voucher · " : "") + p.employeeName;
 
   const nowMs = () => Date.now() + state.skewMs;
 
@@ -245,7 +246,7 @@
   // A bill's card is rebuilt when this changes: another payer, a new total, or an
   // OTP arriving (it exists a moment after the payment itself).
   const billSig = (b) =>
-    b.payments.length + "|" + b.amount + "|" + b.payments.filter((p) => p.code).length + "|" + b.payments.filter((p) => p.accepted).length;
+    b.payments.length + "|" + b.amount + "|" + b.payments.filter((p) => p.code).length + "|" + b.payments.filter((p) => p.accepted).length + "|" + (b.code || "");
   const isFresh = (b) => nowMs() - b.lastMs < FRESH_MS;
   // Accepted on ANY cashier screen (the server says so). If another person pays
   // the same bill afterwards, that new payer isn't accepted and the bill comes back.
@@ -268,23 +269,34 @@
     head.append(when);
     inner.append(head);
 
-    inner.append(el("div", "amount", rupees(b.amount)));
-
+    // The amount and the bill on the left; the bill's one OTP (everyone paying the bill shares it) big on the right.
+    const topRow = el("div", "top-row");
+    const main = el("div", "top-main");
+    main.append(el("div", "amount", rupees(b.amount)));
     const billLine = el("div", "bill-line");
     billLine.append(el("strong", null, "Bill " + b.billNo), el("span", null, b.outlet || ""));
-    inner.append(billLine);
+    main.append(billLine);
+    topRow.append(main);
+    if (b.code) {
+      const otp = el("div", "bill-otp");
+      otp.append(el("span", "bill-otp-label", "OTP"), el("span", "bill-otp-code", formatCode(b.code)));
+      topRow.append(otp);
+    }
+    inner.append(topRow);
 
-    // Everyone who paid is listed with their own OTP - the cashier needs each one
-    // for Digitory - so a long list scrolls inside the card rather than hiding names.
+    // Everyone who paid is listed (a voucher line is on the bill too and shares its OTP); a payment from
+    // before bills shared one still shows its own. A long list scrolls inside the card.
     const people = b.payments;
     const payers = el("div", "payers");
     for (const p of people) {
       const row = el("div", "payer");
       const amount = el("span", "payer-amt", rupees(p.amount));
       row.append(el("span", "payer-name", payerName(p)), el("span", "payer-id", "ID " + p.employeeCode));
-      if (p.code) row.append(el("span", "payer-code", formatCode(p.code)));
+      if (p.code && p.code !== b.code) row.append(el("span", "payer-code", formatCode(p.code)));
       row.append(amount);
       payers.append(row);
+      // A discount line: the bill total the cashier typed, so the discount can be checked against the bill later.
+      if (p.percent != null && p.billAmount != null) payers.append(el("div", "payer-sub", p.percent + "% of " + rupees(p.billAmount)));
     }
     inner.append(payers);
 
@@ -297,6 +309,10 @@
     apply.type = "button";
     apply.addEventListener("click", () => askVoucher(b));
     foot.append(apply);
+    const discount = el("button", "btn ghost", "Apply discount");
+    discount.type = "button";
+    discount.addEventListener("click", () => askVoucher(b, true));
+    foot.append(discount);
     const button = el("button", "btn primary", "Accept");
     button.type = "button";
     button.addEventListener("click", () => askAccept(b));
@@ -486,14 +502,27 @@
     voucher_expired: "This voucher has expired.",
     voucher_not_valid: "This voucher can no longer be redeemed.",
     voucher_in_use: "This voucher is already applied to a bill.",
+    is_discount_voucher: "This is a discount voucher. Use Discount voucher.",
+    not_discount_voucher: "This is a fixed voucher. Use Apply voucher.",
+    discount_too_small: "The discount comes to less than ₹1.",
+    bill_has_discount: "This bill already has a discount voucher.",
+    over_bill_amount: "This would be more than the bill amount.",
   };
+  // A bill total as typed: rupees with up to 2 decimals.
+  const BILL_AMOUNT = /^\d{1,7}(\.\d{1,2})?$/;
 
   const BILL_DIGITS = 8; // same rule as the employee app and the server
 
   // b = the bill's card (just the code is asked), or null from the top bar (the bill number too).
-  function askVoucher(b) {
-    $("reject-title").textContent = "Apply a voucher";
-    $("reject-text").textContent = b
+  // discount = a discount voucher (percent% off, up to a ceiling): the bill total is asked too, and the
+  // discount Treat works out from it is shown before Apply.
+  function askVoucher(b, discount = false) {
+    $("reject-title").textContent = discount ? "Apply a discount voucher" : "Apply a voucher";
+    $("reject-text").textContent = discount
+      ? b
+        ? "Bill " + b.billNo + ". Type the bill total and the discount voucher's 6-digit code. Treat works out the discount."
+        : "Type the bill number, the bill total and the discount voucher's 6-digit code. Treat works out the discount."
+      : b
       ? "Bill " + b.billNo + " · " + rupees(b.amount) + " so far. Type the voucher's 6-digit code; its full value is added to the bill."
       : "Type the bill number and the voucher's 6-digit code. The voucher's full value is added to that bill.";
     const digits = (placeholder, label) => {
@@ -508,47 +537,83 @@
     const code = digits("000000", "Voucher code");
     const bill = b ? null : digits(BILL_DIGITS + "-digit bill number", "Bill number");
     if (bill) bill.className = "bill";
-    $("reject-extra").replaceChildren(...(bill ? [bill, code] : [code]));
+    const total = discount ? digits("Bill total, e.g. 1240.00", "Bill total") : null;
+    if (total) total.inputMode = "decimal";
+    const preview = discount ? el("p", "discount-preview") : null;
+    $("reject-extra").replaceChildren(...[bill, total, code, preview].filter(Boolean));
 
     const box = $("reject-actions");
     box.textContent = "";
     const back = el("button", "btn ghost", "Cancel");
     back.type = "button";
     back.addEventListener("click", closeReject);
-    const go = el("button", "btn primary", "Apply voucher");
+    const go = el("button", "btn primary", discount ? "Apply discount" : "Apply voucher");
     go.type = "button";
     go.disabled = true;
-    go.addEventListener("click", () => doApplyVoucher(b, bill ? bill.value : b.billNo, code.value, go));
+    go.addEventListener("click", () => doApplyVoucher(b, bill ? bill.value : b.billNo, code.value, go, total ? Number(total.value) : undefined));
     box.append(back, go);
 
     // Codes are read out as "954 018": keep the digits only (6 for the code, 8 for the bill).
-    const ready = () => (go.disabled = code.value.length !== 6 || (bill ? bill.value.length !== BILL_DIGITS : false));
-    for (const [input, max] of [[code, 6], [bill, BILL_DIGITS]]) {
+    const filled = () =>
+      code.value.length === 6 && (bill ? bill.value.length === BILL_DIGITS : true) && (total ? BILL_AMOUNT.test(total.value) && Number(total.value) > 0 : true);
+    const ready = () => {
+      go.disabled = !filled();
+      if (discount) showDiscount();
+    };
+    // The discount for the typed code and total, from the server (the voucher's own percent and ceiling).
+    let asked = "";
+    async function showDiscount() {
+      if (!filled()) return preview.replaceChildren();
+      const key = code.value + "|" + total.value;
+      if (key === asked) return;
+      asked = key;
+      try {
+        const d = await api("/vouchers/" + code.value + "/discount?billAmount=" + encodeURIComponent(total.value));
+        if (asked !== key) return; // typed on meanwhile
+        preview.replaceChildren(
+          el("span", "", d.percent + "% of " + rupees(Number(total.value)) + " = "),
+          el("b", "", rupees(d.discount)),
+          el("span", "", d.discount === d.ceiling ? " (the most this voucher gives)" : " (up to " + rupees(d.ceiling) + ")")
+        );
+      } catch (err) {
+        if (asked !== key) return;
+        if (err.status === 401) return signOut("Your session ended. Please sign in again.");
+        preview.replaceChildren();
+        $("reject-error").textContent = VOUCHER_ERRORS[err.message] || "Unable to check the voucher. Please check the connection and retry.";
+        $("reject-error").classList.remove("hidden");
+      }
+    }
+    const order = [bill, total, code].filter(Boolean);
+    for (const [input, max] of [[code, 6], [bill, BILL_DIGITS], [total, 0]]) {
       if (!input) continue;
       input.addEventListener("input", () => {
-        input.value = input.value.replace(/\D/g, "").slice(0, max);
-        ready();
+        input.value = max ? input.value.replace(/\D/g, "").slice(0, max) : input.value.replace(/[^\d.]/g, "").slice(0, 10);
         $("reject-error").classList.add("hidden");
+        ready();
       });
       input.addEventListener("keydown", (event) => {
         if (event.key !== "Enter") return;
-        if (input === bill && bill.value.length === BILL_DIGITS) code.focus();
-        else if (!go.disabled) go.click();
+        const next = order[order.indexOf(input) + 1];
+        if (!go.disabled) go.click();
+        else if (next) next.focus();
       });
     }
 
     $("reject-error").classList.add("hidden");
     rejectDialog().classList.remove("hidden");
-    (bill || code).focus();
+    (bill || total || code).focus();
   }
 
   // The server answers with the new line; show it (and the new total) straight away.
-  async function doApplyVoucher(b, billNo, code, button) {
+  async function doApplyVoucher(b, billNo, code, button, billAmount) {
     const outlet = b ? b.outlet || null : state.outlet;
     button.disabled = true;
     let payment;
     try {
-      ({ payment } = await api("/vouchers/apply", { method: "POST", body: { code, billNo, outlet } }));
+      ({ payment } =
+        billAmount === undefined
+          ? await api("/vouchers/apply", { method: "POST", body: { code, billNo, outlet } })
+          : await api("/vouchers/apply-discount", { method: "POST", body: { code, billNo, billAmount, outlet } }));
     } catch (err) {
       button.disabled = false;
       if (err.status === 401) return signOut("Your session ended. Please sign in again.");
@@ -873,6 +938,7 @@
     $("outlet-button").disabled = state.singleOutlet; // one outlet: just a label
     // shortcut: a bill started from a voucher needs one outlet; with "All outlets" use the card's button, change when a multi-outlet till needs it.
     $("voucher-button").classList.toggle("hidden", state.outlet === ALL);
+    $("discount-button").classList.toggle("hidden", state.outlet === ALL);
     renderSoundButton();
     setStatus("live");
     keepAwake();
@@ -987,6 +1053,7 @@
   });
 
   $("voucher-button").addEventListener("click", () => askVoucher(null));
+  $("discount-button").addEventListener("click", () => askVoucher(null, true));
   $("outlet-button").addEventListener("click", openOutletPicker);
   $("outlet-back").addEventListener("click", enterMain);
   $("logout-button").addEventListener("click", () => signOut(""));

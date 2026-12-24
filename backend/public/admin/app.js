@@ -2,7 +2,10 @@ const TOKEN_KEY = "toit_admin_token";
 
 function getToken() { return localStorage.getItem(TOKEN_KEY); }
 function setToken(t) { localStorage.setItem(TOKEN_KEY, t); }
-function clearToken() { localStorage.removeItem(TOKEN_KEY); }
+function clearToken() { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(ROLE_KEY); }
+// "admin" (HR, the whole dashboard) or "tech" (the tech person: the Tickets page only).
+const ROLE_KEY = "toit_admin_role";
+const isTech = () => localStorage.getItem(ROLE_KEY) === "tech";
 
 function money(n) { return `₹${Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
 function dateOnly(iso) { return iso ? String(iso).slice(0, 10) : "—"; }
@@ -54,8 +57,16 @@ function showLogin() {
 function showDashboard() {
   loginScreen.classList.add("hidden");
   dashboardScreen.classList.remove("hidden");
+  document.body.classList.toggle("tech-mode", isTech());
+  document.querySelector(".brand-title").textContent = isTech() ? "Tech support" : "Admin";
+  if (isTech()) {
+    openPage("tickets");
+    return;
+  }
+  openPage("employees"); // not whatever page a tech sign-in left open in this tab
   loadEmployees();
   loadRosterChanges();
+  loadTicketCount();
 }
 
 // ---------------- Login ----------------
@@ -92,6 +103,7 @@ loginForm.addEventListener("submit", async (e) => {
       return;
     }
     setToken(body.token);
+    localStorage.setItem(ROLE_KEY, "admin");
     showDashboard();
   } catch {
     loginError.textContent = "Couldn't reach the server. Check your connection.";
@@ -151,6 +163,8 @@ async function onGoogleCredential(response) {
       return;
     }
     setToken(body.token);
+    localStorage.setItem(ROLE_KEY, body.role === "tech" ? "tech" : "admin");
+    if (body.role === "tech") { resetMode = false; return showDashboard(); } // Google every time, no password
     if (body.passwordSet && !resetMode) showDashboard();
     else showPasswordForm(false);
     resetMode = false;
@@ -163,7 +177,8 @@ async function onGoogleCredential(response) {
 async function initGoogleButton() {
   try {
     const { googleClientId, testTools } = await (await fetch("/api/admin/config")).json();
-    if (testTools) document.getElementById("nav-update-balance").classList.remove("hidden");
+    // HIDDEN on request (2026-12-03) until the admin asks to unhide: uncomment the next line to show "Update balance" again.
+    // if (testTools) document.getElementById("nav-update-balance").classList.remove("hidden");
     // The Google script loads async; wait for it.
     for (let i = 0; i < 50 && !window.google?.accounts?.id; i++) await new Promise((r) => setTimeout(r, 100));
     if (!window.google?.accounts?.id) return;
@@ -202,61 +217,187 @@ document.getElementById("logout-button").addEventListener("click", () => {
 
 const sidebar = document.getElementById("sidebar");
 
+function openPage(name) {
+  document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("hidden", p.id !== `page-${name}`));
+  sidebar.classList.remove("open");
+  if (name === "tickets") showTicketList();
+}
+
 document.querySelectorAll(".nav-item[data-page]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".page").forEach((p) => p.classList.add("hidden"));
-    btn.classList.add("active");
-    document.getElementById(`page-${btn.dataset.page}`).classList.remove("hidden");
-    sidebar.classList.remove("open");
-  });
+  btn.addEventListener("click", () => openPage(btn.dataset.page));
 });
 
 document.getElementById("sidebar-toggle").addEventListener("click", () => {
   sidebar.classList.toggle("open");
 });
 
+// ---------------- Tickets ----------------
+// Employees raise them from the app's Help tab. HR sees HR & Benefits Queries, the tech person Technical Issues
+// (backend/src/routes/tickets.ts decides). Replies are shown to the employee as "HR team" / "Tech support".
+
+const TICKET_TYPES = { HR_BENEFITS: "HR & Benefits Query", TECHNICAL: "Technical Issue" };
+const TICKET_STATUS = {
+  OPEN: '<span class="pill pill-warning">Open</span>',
+  ANSWERED: '<span class="pill pill-success">Answered</span>',
+  RESOLVED: '<span class="pill">Resolved</span>',
+};
+let ticketStatus = "open";
+let currentTicket = null;
+let ticketsGen = 0;
+
+function istTime(iso) {
+  return new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+}
+
+function showTicketCount(n) {
+  const badge = document.getElementById("tickets-count");
+  badge.textContent = n;
+  badge.classList.toggle("hidden", !n);
+}
+
+async function loadTicketCount() {
+  try {
+    showTicketCount((await api("/tickets?status=open")).openCount);
+  } catch {
+    // the count is a nicety: leave it as it is
+  }
+}
+
+async function loadTickets() {
+  const gen = ++ticketsGen;
+  const data = await api(`/tickets?status=${ticketStatus}`);
+  if (gen !== ticketsGen) return;
+  showTicketCount(data.openCount);
+  document.getElementById("tickets-body").innerHTML = data.tickets
+    .map(
+      (t) => `<tr data-id="${escapeHtml(t.id)}"><td>${t.number}</td><td>${escapeHtml(t.employee.name)}<span class="hint"> · ${escapeHtml(t.employee.employeeCode)}</span></td>` +
+        `<td>${TICKET_TYPES[t.category]}</td><td>${escapeHtml(t.subject)}</td><td>${TICKET_STATUS[t.status]}</td><td>${escapeHtml(istTime(t.updatedAt))}</td></tr>`
+    )
+    .join("");
+  document.getElementById("tickets-empty").classList.toggle("hidden", data.tickets.length > 0);
+}
+
+function showTicketList() {
+  currentTicket = null;
+  document.getElementById("ticket-reply").value = ""; // a draft must never follow HR to another employee's ticket
+  document.getElementById("ticket-panel").classList.add("hidden");
+  document.getElementById("tickets-list-panel").classList.remove("hidden");
+  loadTickets().catch(() => {});
+}
+
+async function openTicket(id) {
+  const { ticket } = await api(`/tickets/${encodeURIComponent(id)}`);
+  if (currentTicket?.id !== ticket.id) document.getElementById("ticket-reply").value = "";
+  currentTicket = ticket;
+  document.getElementById("tickets-list-panel").classList.add("hidden");
+  document.getElementById("ticket-panel").classList.remove("hidden");
+  document.getElementById("ticket-title").textContent = `#${ticket.number} · ${ticket.subject}`;
+  document.getElementById("ticket-meta").innerHTML =
+    `${escapeHtml(ticket.employee.name)} (wallet ${escapeHtml(ticket.employee.employeeCode)}) · ${TICKET_TYPES[ticket.category]} · ${TICKET_STATUS[ticket.status]}`;
+  document.getElementById("ticket-thread").innerHTML = ticket.messages
+    .map((m) => {
+      const team = m.from !== "employee";
+      return `<div class="ticket-msg${team ? " from-team" : ""}"><div class="ticket-msg-head"><b>${escapeHtml(team ? m.from : ticket.employee.name)}</b><span>${escapeHtml(istTime(m.createdAt))}</span></div>` +
+        `<div class="ticket-msg-body">${escapeHtml(m.body)}</div></div>`;
+    })
+    .join("");
+  document.getElementById("ticket-resolve").classList.toggle("hidden", ticket.status === "RESOLVED");
+  document.querySelector("#ticket-move span").textContent = ticket.category === "HR_BENEFITS" ? "Send to Tech support" : "Send to HR";
+  document.getElementById("ticket-error").classList.add("hidden");
+}
+
+function ticketError(msg) {
+  const el = document.getElementById("ticket-error");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+// One ticket action at a time; the buttons stay disabled until it is done.
+async function ticketAction(fn) {
+  const buttons = document.querySelectorAll(".ticket-actions button");
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    await fn();
+    loadTicketCount();
+  } catch (err) {
+    if (err.message !== "unauthorized") ticketError(err.status === 404 ? "This ticket is no longer with your team." : "That didn't work. Try again.");
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
+document.getElementById("tickets-body").addEventListener("click", (e) => {
+  const row = e.target.closest("tr[data-id]");
+  if (row) openTicket(row.dataset.id).catch(() => {});
+});
+document.querySelectorAll("#tickets-filter .subtab").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    ticketStatus = btn.dataset.status;
+    document.querySelectorAll("#tickets-filter .subtab").forEach((b) => b.classList.toggle("active", b === btn));
+    loadTickets().catch(() => {});
+  })
+);
+document.getElementById("ticket-back").addEventListener("click", showTicketList);
+document.getElementById("ticket-send").addEventListener("click", () =>
+  ticketAction(async () => {
+    const box = document.getElementById("ticket-reply");
+    const message = box.value.trim();
+    if (!message) return ticketError("Write a reply first.");
+    await api(`/tickets/${encodeURIComponent(currentTicket.id)}/messages`, { method: "POST", body: JSON.stringify({ message }) });
+    box.value = "";
+    await openTicket(currentTicket.id);
+  })
+);
+document.getElementById("ticket-resolve").addEventListener("click", () =>
+  ticketAction(async () => {
+    await api(`/tickets/${encodeURIComponent(currentTicket.id)}/resolve`, { method: "POST" });
+    await openTicket(currentTicket.id);
+  })
+);
+document.getElementById("ticket-move").addEventListener("click", () =>
+  ticketAction(async () => {
+    await api(`/tickets/${encodeURIComponent(currentTicket.id)}/move`, { method: "POST" });
+    showTicketList();
+  })
+);
+// The count next to "Tickets" keeps up while the dashboard is open.
+setInterval(() => {
+  if (getToken() && !dashboardScreen.classList.contains("hidden")) loadTicketCount();
+}, 60 * 1000);
+
 // ---------------- Activity log ----------------
+// One plain sentence per admin action, written by the server (backend/src/lib/activityText.ts).
 
 const eventsBody = document.getElementById("events-body");
-const eventsMore = document.getElementById("events-more");
-let eventsCursor = null;
 let eventsGen = 0; // a slower, older request must not overwrite a newer one
 
 function eventRow(e) {
-  const who = e.employeeCode ? `${e.employeeName} (${e.employeeCode})` : e.actor;
-  const result = e.error ? `${e.status} ${e.error}` : String(e.status);
-  const detail = e.detail ? Object.entries(e.detail).map(([k, v]) => `${k}: ${v}`).join(", ") : "";
-  const time = new Date(e.at).toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  const when = new Date(e.at).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
   });
-  return `<tr><td>${escapeHtml(time)}</td><td>${escapeHtml(who)}</td><td>${escapeHtml(e.event)}</td><td>${escapeHtml(result)}</td><td class="log-detail">${escapeHtml(detail)}</td><td>${escapeHtml(e.ip ?? "—")}</td></tr>`;
+  const result = e.ok
+    ? '<span class="pill pill-success">Done</span>'
+    : `<span class="pill pill-warning">Didn't work</span><span class="hint">${escapeHtml(e.problem ?? "")}</span>`;
+  return `<tr><td>${escapeHtml(when)}</td><td>${escapeHtml(e.what)}</td><td class="log-result">${result}</td></tr>`;
 }
 
-async function loadEvents(more = false) {
+async function loadEvents() {
   const gen = ++eventsGen;
   const params = new URLSearchParams({ days: document.getElementById("events-days").value });
-  const code = document.getElementById("events-employee").value.trim();
-  const event = document.getElementById("events-event").value.trim();
-  if (code) params.set("employeeCode", code);
-  if (event) params.set("event", event);
-  if (more && eventsCursor) params.set("cursor", eventsCursor);
+  const search = document.getElementById("events-search").value.trim();
+  if (search) params.set("search", search);
   const data = await api(`/events?${params}`);
   if (gen !== eventsGen) return;
-  if (!more) eventsBody.innerHTML = "";
-  eventsBody.insertAdjacentHTML("beforeend", data.events.map(eventRow).join(""));
-  eventsCursor = data.nextCursor;
-  eventsMore.classList.toggle("hidden", !eventsCursor);
-  document.getElementById("events-empty").classList.toggle("hidden", eventsBody.children.length > 0);
+  eventsBody.innerHTML = data.events.map(eventRow).join("");
+  document.getElementById("events-empty").classList.toggle("hidden", data.events.length > 0);
 }
 
 let eventsTimer;
 const reloadEventsSoon = () => { clearTimeout(eventsTimer); eventsTimer = setTimeout(() => loadEvents(), 300); };
 document.querySelector('.nav-item[data-page="events"]').addEventListener("click", () => loadEvents());
-document.getElementById("events-employee").addEventListener("input", reloadEventsSoon);
-document.getElementById("events-event").addEventListener("input", reloadEventsSoon);
+document.getElementById("events-search").addEventListener("input", reloadEventsSoon);
 document.getElementById("events-days").addEventListener("change", () => loadEvents());
-eventsMore.addEventListener("click", () => loadEvents(true));
 
 // ---------------- Update balance (testing only) ----------------
 
@@ -353,26 +494,16 @@ function renderEmployees(list) {
   }
 }
 
-let searchBy = "code"; // "code" | "name"
 const employeesSearch = document.getElementById("employees-search");
 
+// Digits search wallet numbers, anything else searches names.
 function applyEmployeeSearch() {
   const q = employeesSearch.value.trim().toLowerCase();
-  const field = searchBy === "name" ? "name" : "employeeCode";
+  const field = /^\d+$/.test(q) ? "employeeCode" : "name";
   renderEmployees(q ? allEmployees.filter((emp) => emp[field].toLowerCase().includes(q)) : allEmployees);
 }
 
 employeesSearch.addEventListener("input", applyEmployeeSearch);
-
-document.querySelectorAll("[data-search-by]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    searchBy = btn.dataset.searchBy;
-    document.querySelectorAll("[data-search-by]").forEach((b) => b.classList.toggle("active", b === btn));
-    employeesSearch.placeholder = searchBy === "name" ? "Search by employee name" : "Search by employee code";
-    employeesSearch.focus();
-    applyEmployeeSearch();
-  });
-});
 
 // ---------------- Dialog ----------------
 
@@ -432,7 +563,7 @@ function renderRevoke() {
   const empty = document.getElementById("revoke-empty");
   body.innerHTML = "";
   if (!q) {
-    empty.textContent = "Type a name or employee code to find someone.";
+    empty.textContent = "Type a name or wallet number to find someone.";
     empty.classList.remove("hidden");
     return;
   }
@@ -471,7 +602,7 @@ function renderRevoke() {
       facts.push(["Amount revoked", money(e.remaining)]);
       const go = await showDialog({
         title: "Revoke balance?",
-        message: "Their remaining balance for this month becomes ₹0.00 and they are signed out of the app and can't sign in again this month.",
+        message: "Their remaining balance for this month becomes ₹0.00 and they are signed out of the app and can't sign in until the balance is unrevoked.",
         facts,
         confirmLabel: "Revoke balance",
         danger: true,
@@ -496,11 +627,32 @@ revokeSearch.addEventListener("input", renderRevoke);
 
 // ---------------- Import / Export ----------------
 
+// The four lists HR can download (the same sets as the roster-changes panels on the dashboard).
+const EXPORT_CATEGORIES = {
+  all: { file: "all-employees", hint: "Every active employee with this month's allowance - the template to edit and re-upload." },
+  joiners: { file: "new-joiners", hint: "Employees added to the system this month." },
+  leavers: { file: "left-this-month", hint: "Employees who were marked as left this month." },
+  revoked: { file: "revoked", hint: "Employees whose balance was revoked this month, with the date." },
+};
+const exportCategory = document.getElementById("export-category");
+const exportHint = document.getElementById("export-hint");
+const exportMessage = document.getElementById("export-message");
+const showExportHint = () => { exportHint.textContent = EXPORT_CATEGORIES[exportCategory.value].hint; exportMessage.classList.add("hidden"); };
+exportCategory.addEventListener("change", showExportHint);
+showExportHint();
+
 document.getElementById("export-button").addEventListener("click", async () => {
-  const data = await api("/employees/export");
+  const category = exportCategory.value;
+  const data = await api(`/employees/export?category=${encodeURIComponent(category)}`);
+  if (data.employees.length === 0) {
+    exportMessage.textContent = "Nobody is in this list right now, so there is nothing to download.";
+    exportMessage.classList.remove("hidden");
+    return;
+  }
+  exportMessage.classList.add("hidden");
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.employees), "Employees");
-  XLSX.writeFile(wb, `toit-employees-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `toit-${EXPORT_CATEGORIES[category].file}-${new Date().toISOString().slice(0, 10)}.xlsx`);
 });
 
 // One Excel cell as the text the import expects: dates as 08-Oct-2026, numbers
@@ -524,11 +676,12 @@ document.getElementById("import-template-button").addEventListener("click", () =
 document.getElementById("balance-template-button").addEventListener("click", () => downloadTemplate(["wallet", "new_balance"], "update-balance-template.xlsx"));
 
 // First sheet of the workbook -> one object per row, keyed by the header row.
+// `sheetRow` is the row number Excel shows (for messages); not enumerable, so it is never uploaded.
 async function readExcelRows(file) {
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
   const ws = wb.Sheets[wb.SheetNames[0]];
   return XLSX.utils.sheet_to_json(ws, { defval: "", raw: true, blankrows: false }).map((row) =>
-    Object.fromEntries(Object.entries(row).map(([k, v]) => [k.trim(), cellToText(v)]))
+    Object.defineProperty(Object.fromEntries(Object.entries(row).map(([k, v]) => [k.trim(), cellToText(v)])), "sheetRow", { value: row.__rowNum__ + 1 })
   );
 }
 
@@ -550,7 +703,8 @@ importFileInput.addEventListener("change", () => {
 
   readExcelRows(file).then(
     (rows) => {
-      importRows = rows;
+      // A row whose cells were only cleared (Excel keeps it) carries nothing: skip it rather than reject the file.
+      importRows = rows.filter((r) => Object.values(r).some((v) => v !== ""));
       if (importRows.length === 0) {
         importError.textContent = "No rows found in this file.";
         importError.classList.remove("hidden");
@@ -576,8 +730,8 @@ importRunButton.addEventListener("click", async () => {
     loadEmployees();
     loadRosterChanges();
   } catch (err) {
-    if (err.body?.error === "missing_required_fields") {
-      importError.textContent = formatMissingFieldsError(err.body.issues);
+    if (err.body?.error === "import_rejected") {
+      importError.textContent = formatImportProblems(err.body.problems);
     } else {
       importError.textContent = "Import failed - check your connection and try again.";
     }
@@ -588,27 +742,23 @@ importRunButton.addEventListener("click", async () => {
   }
 });
 
-// Groups per-field issues by row so "Row 5: Grade, DOJ" reads as one line
-// instead of one line per field. Capped so a file with a systematic problem
-// (every row affected) doesn't dump hundreds of lines into the banner - the
-// first 20 rows already show the pattern. Shows the real validation message
-// per field when zod provided one (e.g. "amount: Expected integer, received
-// float") rather than always saying "missing" - a present-but-invalid value
-// isn't actually missing, and saying so sends an admin looking for a blank
-// cell that was never the real problem.
-function formatMissingFieldsError(issues) {
+// One short line per row, numbered as in Excel: "Row 3 (Aditya Singh, wallet 2951): missing Grade, DOJ;
+// valid_to, LWD not a date (write like 01-Dec-2026)". Capped: when every row has the same problem, the first 20 show it.
+function formatImportProblems(problems) {
   const byRow = new Map();
-  for (const issue of issues) {
-    const label = issue.wallet_no ? `Row ${issue.row} (${issue.wallet_no})` : `Row ${issue.row}`;
-    if (!byRow.has(label)) byRow.set(label, []);
-    byRow.get(label).push(issue.message ? `${issue.field} (${issue.message})` : issue.field);
+  for (const p of problems) {
+    const raw = p.row ? importRows[p.row - 1] : null;
+    const who = [raw?.customer_name, p.wallet_no && `wallet ${p.wallet_no}`].filter(Boolean).join(", ");
+    const label = raw ? `Row ${raw.sheetRow}${who ? ` (${who})` : ""}` : "The file";
+    if (!byRow.has(label)) byRow.set(label, new Map()); // message -> the cells it applies to
+    const entry = byRow.get(label);
+    entry.set(p.message, [...(entry.get(p.message) || []), p.field].filter(Boolean));
   }
-  const lines = [...byRow.entries()].map(([label, fields]) => `${label}: ${fields.join(", ")}`);
-  const shown = lines.slice(0, 20);
-  const remaining = lines.length - shown.length;
-  const header = `Can't upload - ${byRow.size} row${byRow.size === 1 ? "" : "s"} have invalid or missing fields:`;
-  const footer = remaining > 0 ? `\n…and ${remaining} more row${remaining === 1 ? "" : "s"}.` : "";
-  return `${header}\n${shown.join("\n")}${footer}`;
+  const say = (message, fields) => (message === "missing" ? `missing ${fields.join(", ")}` : `${fields.join(", ")} ${message}`.trim());
+  const lines = [...byRow].map(([label, e]) => `${label}: ${[...e].map(([m, f]) => say(m, f)).join("; ")}`);
+  const more = lines.length > 20 ? `\n…and ${lines.length - 20} more rows.` : "";
+  const n = byRow.size === 1 ? "this" : `these ${byRow.size} rows`;
+  return `Nothing was imported. Fix ${n} in the file and upload it again:\n${lines.slice(0, 20).join("\n")}${more}`;
 }
 
 function renderImportResults(data) {
@@ -699,7 +849,7 @@ function renderRosterChanges(data) {
     undo.addEventListener("click", async () => {
       const go = await showDialog({
         title: "Undo revoke?",
-        message: "Their balance for this month goes back to what it was before the revoke, and they can sign in to the app again.",
+        message: "Their balance for this month goes back to what it was before the revoke, the vouchers the revoke cancelled work again, and they can sign in to the app again.",
         facts: [["Employee", `${r.name} (${r.employeeCode})`], ["Revoked on", when]],
         confirmLabel: "Undo revoke",
       });
@@ -721,110 +871,142 @@ function renderRosterChanges(data) {
 
 // ---------------- Reconcile ----------------
 //
-// Reconciliation is by bill number. The bill-number column's real name in
-// Digitory's ledger export isn't confirmed yet (the sample we have predates
-// this) - guessed via candidates. Update this list if/when a real sample with
-// the actual column name shows up, rather than assuming it's fixed.
-const BILL_CANDIDATES = ["bill no", "bill no.", "bill number", "bill_no", "billno", "bill #", "bill", "invoice no", "invoice number", "invoice"];
+// Digitory's "Discount Report" CSV: a title line ("Discount Report, Toit(Toit - Bengaluru), , From : 01-Nov-2026
+// To : 07-Nov-2026, ..."), the header row (Order Number, Date, Time, Employee Name, Discount Name, Discount %,
+// Modifiers, Qty, Total Sales, Discount Amount, Discount Reason, Discount Comment, ...), an "Open Discount"
+// summary line, then one line per order (Order Number filled in) followed by that order's item lines and a
+// "Total Tax" line (Order Number empty), and a closing "Total" line. Only the order lines are sent; the server
+// (backend/src/lib/reconcile.ts) matches each one by the Treat OTP in its Discount Comment.
 
-function findColumn(headers, candidates) {
-  const lower = headers.map((h) => h.toLowerCase().trim());
-  for (const candidate of candidates) {
-    const idx = lower.indexOf(candidate);
-    if (idx !== -1) return headers[idx];
+const reportNumber = (v) => {
+  const s = String(v ?? "").replace(/,/g, "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+};
+
+function readDiscountReport(rows) {
+  const text = (v) => String(v ?? "").trim();
+  const headerAt = rows.findIndex((r) => text(r[0]).toLowerCase() === "order number");
+  if (headerAt < 0) return { error: "This doesn't look like Digitory's Discount Report: no row starts with \"Order Number\"." };
+  const header = rows[headerAt].map((h) => text(h).toLowerCase());
+  const col = (name) => header.indexOf(name);
+  const missingColumns = ["order number", "date", "discount amount", "discount comment"].filter((n) => col(n) < 0);
+  if (missingColumns.length) return { error: `The report is missing these columns: ${missingColumns.join(", ")}.` };
+  const cell = (r, name) => (col(name) >= 0 ? text(r[col(name)]) : "");
+
+  const titleCells = rows.slice(0, headerAt).flat().map(text).filter(Boolean);
+  const period = titleCells.join(" ").match(/From\s*:\s*(\d{1,2}-[A-Za-z]{3}-\d{4})\s*To\s*:\s*(\d{1,2}-[A-Za-z]{3}-\d{4})/i);
+  const outlet = titleCells.find((c) => !/discount report|from\s*:|generated on/i.test(c)) || null;
+
+  const orders = [];
+  for (const r of rows.slice(headerAt + 1)) {
+    const orderNo = cell(r, "order number");
+    if (!/^\d+$/.test(orderNo)) continue; // item lines, "Total Tax", the "Open Discount" summary and the "Total" line
+    orders.push({
+      orderNo,
+      date: cell(r, "date") || undefined,
+      time: cell(r, "time") || undefined,
+      cashier: cell(r, "employee name") || undefined,
+      discountName: cell(r, "discount name") || undefined,
+      discountAmount: reportNumber(r[col("discount amount")]),
+      totalSales: col("total sales") >= 0 ? reportNumber(r[col("total sales")]) : null,
+      discountReason: cell(r, "discount reason") || undefined,
+      comment: cell(r, "discount comment") || undefined,
+    });
   }
-  return null;
+  if (orders.length === 0) return { error: "No orders were found in this report." };
+  return { from: period?.[1], to: period?.[2], outlet: outlet || undefined, orders };
 }
 
-let reconcileRows = null;
-let reconcileData = null; // { reconciled: [...], unreconciled: [...] } from the last successful run
-let reconcileSubtab = "reconciled";
+let reconcileReport = null; // what readDiscountReport found in the chosen file
+let reconcileData = null; // the server's answer for it
+let reconcileSubtab = "matched";
+
+// One tab per outcome, so each kind of problem can be followed up on its own. [key, tab name, what it means / what to do]
+const RECON_TABS = [
+  ["matched", "Matched", "The order is for the right bill, the bill was accepted in Treat, and the discount equals what Treat recorded. Nothing to do."],
+  ["amountMismatch", "Amount mismatch", "The discount given in Digitory is not what Treat recorded for the bill. Check the bill and correct the discount in Digitory, or find out why the cashier gave a different amount."],
+  ["wrongBill", "Wrong bill", "The OTP is real but belongs to a different bill number in Treat. The cashier probably typed it against the wrong order."],
+  ["twoOutlets", "Bill at two outlets", "This bill number is in Treat at more than one outlet. The OTP points to one of them: check the order in Digitory is from that outlet."],
+  ["notAccepted", "Not accepted in Treat", "Digitory gave the discount, but the cashier never pressed Accept on this bill in Treat."],
+  ["rejected", "Rejected in Treat", "Every Treat payment on this bill was rejected, yet Digitory still gave a discount."],
+  ["duplicateOtp", "OTP used twice", "The same OTP appears on more than one order. One bill's OTP should be used once."],
+  ["unknownOtp", "Unknown OTP", "Treat never issued this OTP around that date. Usually a typo in the comment."],
+  ["noOtp", "No OTP", "The comment has no Treat OTP, so this discount can't be traced to Treat. If it was a Treat payment, the cashier left the OTP out."],
+  ["missing", "Missing from Digitory", "Treat accepted these bills during the report's dates, but their OTP is on no order in the report."],
+];
+const reconRows = (key) => [...reconcileData.matched, ...reconcileData.needsLook, ...reconcileData.noOtp].filter((r) => r.category === key);
+const reconCount = (key) => (key === "missing" ? reconcileData.missing.length : reconRows(key).length);
+
+function renderReconcileTabs() {
+  const box = document.getElementById("reconcile-subtabs");
+  box.innerHTML = "";
+  for (const [key, label] of RECON_TABS) {
+    const n = reconCount(key);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "subtab" + (key === reconcileSubtab ? " active" : "") + (n && key !== "matched" ? " has-issues" : "") + (n ? "" : " empty");
+    btn.innerHTML = `${escapeHtml(label)} <span class="tab-count">${n}</span>`;
+    btn.addEventListener("click", () => {
+      reconcileSubtab = key;
+      renderReconcileResults();
+    });
+    box.appendChild(btn);
+  }
+}
 
 const fileInput = document.getElementById("reconcile-file-input");
 const filenameLabel = document.getElementById("reconcile-filename");
 const runButton = document.getElementById("reconcile-run-button");
 const reconcileError = document.getElementById("reconcile-error");
 
-// The wallet-ledger export's other columns are confirmed/fixed (see
-// data/Ledgers-7.csv): Wallet #, Event, Transaction Id, Payment Name,
-// Amount, Balance, Date Time, User, Status - only the bill-number column's
-// name is guessed, since it doesn't exist in the sample we have yet.
 fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
   reconcileError.classList.add("hidden");
   runButton.disabled = true;
-  reconcileRows = null;
+  reconcileReport = null;
   if (!file) return;
-
   filenameLabel.textContent = file.name;
 
   Papa.parse(file, {
-    header: true,
+    header: false,
     skipEmptyLines: true,
     complete: (result) => {
-      const headers = result.meta.fields ?? [];
-      const billColumn = findColumn(headers, BILL_CANDIDATES);
-      if (!billColumn) {
-        reconcileError.textContent =
-          `Couldn't find a Bill No column. Found: ${headers.join(", ") || "(no headers)"}.`;
+      const report = readDiscountReport(result.data);
+      if (report.error) {
+        reconcileError.textContent = report.error;
         reconcileError.classList.remove("hidden");
         return;
       }
-
-      reconcileRows = result.data
-        .map((row) => ({
-          billNo: String(row[billColumn] ?? "").trim(),
-          walletNo: row["Wallet #"] ? String(row["Wallet #"]) : undefined,
-          event: row["Event"] ? String(row["Event"]) : undefined,
-          transactionId: row["Transaction Id"] ? String(row["Transaction Id"]) : undefined,
-          paymentName: row["Payment Name"] ? String(row["Payment Name"]) : undefined,
-          // A non-numeric placeholder (e.g. "N/A"/"Pending" for a voided
-          // POS row) must become explicit null, not NaN - NaN silently
-          // turns into JSON null anyway once this is sent, but doing it on
-          // purpose here (rather than relying on that implicit behavior)
-          // keeps this row matching ledgerRowSchema's amount field, which
-          // accepts null but not a bare "number" that's secretly NaN.
-          amount: (() => {
-            if (row["Amount"] == null || row["Amount"] === "") return undefined;
-            const n = Number(String(row["Amount"]).replace(/,/g, ""));
-            return Number.isNaN(n) ? null : n;
-          })(),
-          balance: row["Balance"] != null && row["Balance"] !== "" ? Number(String(row["Balance"]).replace(/,/g, "")) : undefined,
-          dateTime: row["Date Time"] ? String(row["Date Time"]) : undefined,
-          user: row["User"] ? String(row["User"]) : undefined,
-          status: row["Status"] ? String(row["Status"]) : undefined,
-        }))
-        .filter((r) => r.billNo.length > 0);
-
-      if (reconcileRows.length === 0) {
-        reconcileError.textContent = "No rows with a bill number were found in this file.";
-        reconcileError.classList.remove("hidden");
-        return;
-      }
+      reconcileReport = report;
+      filenameLabel.textContent =
+        `${file.name}: ${report.outlet ? report.outlet + ", " : ""}${report.from && report.to ? report.from + " to " + report.to + ", " : ""}${report.orders.length} order${report.orders.length === 1 ? "" : "s"}`;
       runButton.disabled = false;
     },
     error: () => {
-      reconcileError.textContent = "Couldn't read that file - make sure it's a valid CSV.";
+      reconcileError.textContent = "Couldn't read that file. Make sure it is the Discount Report saved as CSV.";
       reconcileError.classList.remove("hidden");
     },
   });
 });
 
 runButton.addEventListener("click", async () => {
-  if (!reconcileRows) return;
+  if (!reconcileReport) return;
   reconcileError.classList.add("hidden");
   runButton.disabled = true;
   runButton.textContent = "Reconciling...";
   try {
-    const data = await api("/reconcile", { method: "POST", body: JSON.stringify({ rows: reconcileRows }) });
-    reconcileData = data;
-    reconcileSubtab = "reconciled";
+    reconcileData = await api("/reconcile", { method: "POST", body: JSON.stringify(reconcileReport) });
+    // Open on the first kind of problem that has rows, else on Matched.
+    const order = [...RECON_TABS.slice(1).map((t) => t[0]), "matched"];
+    reconcileSubtab = order.find((k) => reconCount(k)) || "matched";
     renderReconcileResults();
   } catch (err) {
     reconcileError.textContent =
       err.body?.error === "invalid_body"
-        ? "Reconciliation failed - one or more rows in this file have an invalid value (check the Amount column for non-numeric entries like \"N/A\")."
-        : "Reconciliation failed - check your connection and try again.";
+        ? "Reconciliation failed: some orders in this file have a value that can't be read (check the Discount Amount column)."
+        : "Reconciliation failed. Check your connection and try again.";
     reconcileError.classList.remove("hidden");
   } finally {
     runButton.disabled = false;
@@ -832,48 +1014,92 @@ runButton.addEventListener("click", async () => {
   }
 });
 
-document.querySelectorAll("#reconcile-subtabs .subtab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    reconcileSubtab = btn.dataset.subtab;
-    document.querySelectorAll("#reconcile-subtabs .subtab").forEach((b) => b.classList.toggle("active", b === btn));
-    renderReconcileResults();
-  });
-});
+const payersText = (payers) =>
+  payers.length
+    ? payers.map((p) => `${p.name}${p.voucher ? " (voucher)" : ""} ${money(p.amount)}${p.payments > 1 ? ` (${p.payments} payments)` : ""}`).join(", ")
+    : "—";
 
 function renderReconcileResults() {
   const data = reconcileData;
+  const head = document.getElementById("reconcile-head");
   const body = document.getElementById("reconcile-body");
-  const empty = document.getElementById("reconcile-empty");
-  const summary = document.getElementById("reconcile-summary");
-  const subtabs = document.getElementById("reconcile-subtabs");
+  const s = data.summary;
 
-  body.innerHTML = "";
-  empty.classList.add("hidden");
-  summary.classList.remove("hidden");
-  subtabs.classList.remove("hidden");
-  document.getElementById("reconcile-matched-count").textContent = data.summary.reconciled;
-  document.getElementById("reconcile-unmatched-count").textContent = data.summary.unreconciled;
+  document.getElementById("reconcile-empty").classList.add("hidden");
+  document.getElementById("reconcile-summary").classList.remove("hidden");
+  document.getElementById("reconcile-subtabs").classList.remove("hidden");
+  document.getElementById("reconcile-matched-count").textContent = s.matched;
+  document.getElementById("reconcile-look-count").textContent = s.needsLook;
+  renderReconcileTabs();
+  const hint = document.getElementById("reconcile-tab-hint");
+  hint.textContent = RECON_TABS.find((t) => t[0] === reconcileSubtab)[2];
+  hint.classList.remove("hidden");
+  document.getElementById("reconcile-nootp-count").textContent = s.noOtp;
+  document.getElementById("reconcile-missing-count").textContent = s.missing;
+  const totals = document.getElementById("reconcile-totals");
+  totals.textContent =
+    `Orders with a Treat OTP: Digitory discounted ${money(s.digitoryTotal)}, Treat recorded ${money(s.treatTotal)}. ` +
+    `Discounts without an OTP: ${money(s.noOtpTotal)}.`;
+  totals.classList.remove("hidden");
 
-  const rows = reconcileSubtab === "reconciled" ? data.reconciled : data.unreconciled;
-  for (const r of rows) {
-    const tr = document.createElement("tr");
-    const statusPill = r.reconciled
-      ? `<span class="pill pill-success"><i class="ti ti-check"></i>Reconciled</span>`
-      : `<span class="pill pill-warning"><i class="ti ti-alert-triangle"></i>Unreconciled</span>`;
-    tr.innerHTML = `
-      <td>${escapeHtml(r.billNo)}</td>
-      <td>${escapeHtml(r.walletNo ?? "—")}</td>
-      <td>${r.employeeName ? escapeHtml(r.employeeName) : "—"}</td>
-      <td>${r.amount != null ? money(r.amount) : "—"}</td>
-      <td>${r.ourAmount != null ? money(r.ourAmount) : "—"}</td>
-      <td>${escapeHtml(r.event ?? "—")}</td>
-      <td>${escapeHtml(r.dateTime ?? "—")}</td>
-      <td>${statusPill}</td>
-      <td>${escapeHtml(r.reason ?? "—")}</td>
-    `;
-    body.appendChild(tr);
+  if (reconcileSubtab === "missing") {
+    head.innerHTML = "<tr><th>Bill No</th><th>Outlet</th><th>OTP</th><th>Treat amount</th><th>Paid in Treat by</th><th>Accepted on</th></tr>";
+    body.innerHTML = data.missing
+      .map((m) => {
+        const when = new Date(m.acceptedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+        return `<tr><td>${escapeHtml(m.billNo ?? "—")}</td><td>${escapeHtml(m.outlet ?? "—")}</td><td>${escapeHtml(m.otp ?? "—")}</td>` +
+          `<td>${money(m.treatAmount)}</td><td class="log-result">${escapeHtml(payersText(m.payers))}</td><td>${escapeHtml(when)}</td></tr>`;
+      })
+      .join("");
+  } else {
+    head.innerHTML =
+      "<tr><th>Order No</th><th>Date</th><th>Cashier</th><th>Discount amount</th><th>Discount comment</th><th>OTP</th>" +
+      "<th>Treat bill</th><th>Treat amount</th><th>Paid in Treat by</th><th>Result</th></tr>";
+    const rows = reconRows(reconcileSubtab);
+    const tabName = RECON_TABS.find((t) => t[0] === reconcileSubtab)[1];
+    body.innerHTML = rows
+      .map((r) => {
+        const result = reconcileSubtab === "matched"
+          ? '<span class="pill pill-success">Matches</span>'
+          : `<span class="pill pill-warning">${escapeHtml(tabName)}</span><span class="hint">${escapeHtml(r.problem ?? "")}</span>`;
+        return `<tr><td>${escapeHtml(r.orderNo)}</td><td>${escapeHtml([r.date, r.time].filter(Boolean).join(" ") || "—")}</td>` +
+          `<td>${escapeHtml(r.cashier ?? "—")}</td><td>${r.discountAmount != null ? money(r.discountAmount) : "—"}</td>` +
+          `<td>${escapeHtml(r.comment ?? "—")}</td><td>${escapeHtml(r.otp ?? "—")}</td><td>${escapeHtml(r.treatBillNo ?? "—")}</td>` +
+          `<td>${r.treatAmount != null ? money(r.treatAmount) : "—"}</td><td class="log-result">${escapeHtml(payersText(r.payers))}</td>` +
+          `<td class="log-result">${result}</td></tr>`;
+      })
+      .join("");
+  }
+  const count = reconCount(reconcileSubtab);
+  if (count === 0) body.innerHTML = `<tr><td colspan="10" class="empty-state">Nothing here.</td></tr>`;
+}
+
+// ---------------- New version check ----------------
+// A tab opened before a deploy keeps running the old page (it once showed the old Reconcile screen, with its
+// "Couldn't find a Bill No column" error, after the new one was live). Every minute, and whenever the tab comes
+// back into view, compare this page's files with the server's; when they changed, show a bar with a Reload
+// button. Not an automatic reload: the admin may be in the middle of an upload or an import.
+const PAGE_FILES = ["/admin/index.html", "/admin/app.js", "/admin/styles.css"];
+let pageVersion = null;
+async function checkForNewVersion() {
+  try {
+    const tags = await Promise.all(
+      PAGE_FILES.map((f) => fetch(f, { method: "HEAD", cache: "no-store" }).then((r) => (r.ok ? r.headers.get("etag") || r.headers.get("last-modified") : null)))
+    );
+    if (tags.some((t) => !t)) return; // odd answer: try again next time
+    const version = tags.join("|");
+    if (pageVersion === null) pageVersion = version;
+    else if (version !== pageVersion) document.getElementById("update-bar").classList.remove("hidden");
+  } catch {
+    // offline: try again next time
   }
 }
+checkForNewVersion();
+setInterval(checkForNewVersion, 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkForNewVersion();
+});
+document.getElementById("update-reload").addEventListener("click", () => location.reload());
 
 // ---------------- Boot ----------------
 
