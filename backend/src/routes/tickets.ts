@@ -9,6 +9,7 @@ import { env } from "../env";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { verifyAdminToken, verifyTechToken } from "../lib/jwt";
 import { setLog } from "../lib/eventLog";
+import { sendMail } from "../lib/mail";
 
 type Team = "hr" | "tech";
 const TEAM_OF: Record<TicketCategory, TicketAuthor> = { HR_BENEFITS: "HR", TECHNICAL: "TECH" };
@@ -66,12 +67,35 @@ meTicketsRouter.post("/tickets", requireAuth, async (req: AuthedRequest, res) =>
   const parsed = raiseSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
   const { category, subject, message: body } = parsed.data;
-  const ticket = await prisma.supportTicket.create({
+  const { employee, ...ticket } = await prisma.supportTicket.create({
     data: { employeeId: req.auth!.employeeId, category, subject, messages: { create: { author: "EMPLOYEE", body } } },
-    select: summary,
+    select: { ...summary, employee: { select: { name: true, employeeCode: true, email: true, phone: true } } },
   });
+  emailTeam(ticket, body, employee);
   res.status(201).json({ ticket });
 });
+
+const TAG: Record<TicketCategory, string> = { HR_BENEFITS: "HR", TECHNICAL: "Tech" };
+
+// Emails a new ticket to its team's inbox (TICKET_EMAIL_TECH / TICKET_EMAIL_HR), who raised it in the subject. Not
+// awaited: the ticket is already saved, so a mail failure is only logged and never fails the employee's request.
+function emailTeam(
+  t: { number: number; category: TicketCategory; subject: string },
+  body: string,
+  e: { name: string; employeeCode: string; email: string; phone: string | null },
+) {
+  const to = env.ticketInbox[t.category];
+  if (!to) return;
+  const phone = e.phone || "no phone";
+  sendMail({
+    to,
+    replyTo: e.email, // "Reply" in the mail app writes straight to the employee
+    subject: `[${TAG[t.category]} #${t.number}] ${e.name} / ${phone} / ${e.email}: ${t.subject}`.replace(/\s+/g, " "),
+    text:
+      `${e.name} (employee ${e.employeeCode})\nPhone: ${phone}\nEmail: ${e.email}\n\n${t.subject}\n\n${body}\n\n` +
+      "Answer on the TREAT admin dashboard's Tickets page, or reply to this email to write to them directly.\n",
+  }).catch((err) => console.error(`ticket #${t.number}: email to ${to} failed:`, err.message));
+}
 
 async function ownTicket(req: AuthedRequest) {
   return prisma.supportTicket.findFirst({

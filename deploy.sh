@@ -9,15 +9,16 @@
 #   2. If this computer's IP can't reach the server's SSH port, opens port 22 for THIS IP only
 #      (one /32 rule on the security group) and closes it again when the script ends, success or not.
 #      So the IP allow-list never needs editing by hand, whatever the internet provider does.
-#   3. Copies prisma/ and runs `prisma migrate deploy` + `prisma generate` on the server.
+#   3. Copies package.json + package-lock.json and runs `npm install` on the server (new libraries),
+#      then copies prisma/ and runs `prisma migrate deploy` + `prisma generate`.
 #   4. Copies backend/src, the admin and cashier pages and the employee web app, restarts the service.
 #   5. Checks the service is healthy and that the live files match what was just sent.
 #
 # Needs: the AWS CLI logged in as a user allowed to authorize/revoke ingress on the security group
-# (only used when SSH is blocked), and the .pem key below.
+# (only used when SSH is blocked), and the SSH key below.
 set -euo pipefail
 
-KEY="/Users/headoffice/Downloads/toit-benefits-key.pem"
+KEY="$HOME/.ssh/toit-benefits-recovery"
 HOST="ubuntu@15.252.60.46"
 SG="sg-05a49c863eb54cd95"
 REGION="ap-south-1"
@@ -85,7 +86,11 @@ else
   ssh "${SSH_OPTS[@]}" -o ConnectTimeout=10 "$HOST" true || { echo "   still can't reach the server over SSH"; exit 1; }
 fi
 
-# ---------- 3. database ----------
+# ---------- 3. libraries, database ----------
+step "Installing new backend libraries on the server"
+remote "node -e 'process.exit(parseInt(process.versions.node) >= 20 ? 0 : 1)' || { echo '   STOP: the server runs Node.js older than 20; nodemailer needs 20+'; exit 1; }"
+run rsync -az -e "$RSYNC_SSH" "$ROOT/backend/package.json" "$ROOT/backend/package-lock.json" "$HOST:$APP/"
+remote "cd $APP && npm install --no-audit --no-fund"
 step "Copying the database schema and migrations"
 run rsync -az -e "$RSYNC_SSH" --exclude .DS_Store "$ROOT/backend/prisma/" "$HOST:$APP/prisma/"
 step "Applying migrations on the server"

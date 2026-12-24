@@ -1,9 +1,12 @@
-import { api, makeEmployee, resetDb, startServer, stopServer, staffTokens } from "./db";
+import { api, mailSink, makeEmployee, resetDb, startServer, stopServer, staffTokens } from "./db";
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
+const sink = mailSink();
 before(startServer);
+before(sink.start);
 after(stopServer);
+after(sink.stop);
 beforeEach(resetDb);
 
 const raise = (token: string, body: object) => api("/api/me/tickets", { token, body });
@@ -25,6 +28,28 @@ test("an employee raises a ticket and sees it, open, in their list", async () =>
   const one = await api(`/api/me/tickets/${r.body.ticket.id}`, { token });
   assert.equal(one.body.ticket.messages.length, 1);
   assert.equal(one.body.ticket.messages[0].from, "you");
+});
+
+test("a new ticket is emailed to its team's inbox, who raised it and the issue in the subject", async () => {
+  const { prisma } = await import("../src/db");
+  const withPhone = await makeEmployee("2098", 3000);
+  await prisma.employee.update({ where: { id: withPhone.employee.id }, data: { phone: "9876543210" } });
+  const noPhone = await makeEmployee("2099", 3000);
+  await raise(withPhone.token, techTicket);
+  await raise(noPhone.token, hrTicket);
+
+  const [tech] = await sink.arrived(1, "2098@test.local");
+  assert.ok(tech, "the Technical ticket was emailed");
+  assert.deepEqual(tech.to, ["tech-inbox@test.local"]);
+  assert.match(tech.raw, /^Subject: .*Employee 2098 \/ 9876543210 \/ 2098@test\.local: App won't open/m);
+  assert.match(tech.raw, /^From: .*tickets@test\.local/m);
+  assert.match(tech.raw, /^Reply-To: 2098@test\.local/m);
+  assert.match(tech.raw, /It shows a blank screen\./);
+
+  const [hr] = await sink.arrived(1, "2099@test.local");
+  assert.ok(hr, "the HR & Benefits ticket was emailed");
+  assert.deepEqual(hr.to, ["hr-inbox@test.local"]);
+  assert.match(hr.raw, /^Subject: .*Employee 2099 \/ no phone \/ 2099@test\.local: Balance looks wrong/m);
 });
 
 test("a ticket is checked: category, subject 1-80, message 1-2000", async () => {

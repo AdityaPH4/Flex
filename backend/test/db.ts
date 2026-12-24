@@ -1,12 +1,63 @@
 // Test harness: a real server and a scratch database. Import this FIRST in a test file.
 // backend/.env points at production RDS, so this refuses any database but the scratch one on port 5440.
 import { spawn, type ChildProcess } from "node:child_process";
+import net from "node:net";
 import path from "node:path";
 
 const SCRATCH = "postgresql://postgres@localhost:5440/treat_test?schema=toit_benefits";
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? SCRATCH;
 if (!process.env.DATABASE_URL.includes("localhost:5440")) throw new Error("tests only run against the scratch database on localhost:5440");
 Object.assign(process.env, { JWT_SECRET: "test", GOOGLE_CLIENT_ID: "test", CASHIER_PASSWORD: "test", PORT: "4199", ADMIN_EMAIL: "hr@test.local", TECH_EMAIL: "tech@test.local" });
+// Ticket emails go to the fake mail server below, never through the real mailbox in backend/.env.
+Object.assign(process.env, { SMTP_HOST: "localhost", SMTP_PORT: "4198", SMTP_USER: "tickets@test.local", SMTP_PASS: "test", TICKET_EMAIL_TECH: "tech-inbox@test.local", TICKET_EMAIL_HR: "hr-inbox@test.local" });
+
+/** A fake mail server on the test server's SMTP_PORT: keeps every email it is sent (recipients + raw text). */
+export function mailSink() {
+  const mails: { to: string[]; raw: string }[] = [];
+  const server = net.createServer((socket) => {
+    let buf = "";
+    let to: string[] = [];
+    let inData = false;
+    socket.write("220 sink\r\n");
+    socket.on("data", (chunk) => {
+      buf += chunk.toString();
+      for (;;) {
+        if (inData) {
+          const end = buf.indexOf("\r\n.\r\n");
+          if (end < 0) return;
+          mails.push({ to, raw: buf.slice(0, end).replace(/\r\n(?=[ \t])/g, "") }); // unfold long headers
+          buf = buf.slice(end + 5);
+          to = [];
+          inData = false;
+          socket.write("250 ok\r\n");
+          continue;
+        }
+        const eol = buf.indexOf("\r\n");
+        if (eol < 0) return;
+        const line = buf.slice(0, eol);
+        buf = buf.slice(eol + 2);
+        const rcpt = /^RCPT TO:<(.*)>/i.exec(line);
+        if (rcpt) to.push(rcpt[1]);
+        if (/^DATA/i.test(line)) {
+          inData = true;
+          socket.write("354 go on\r\n");
+        } else if (/^QUIT/i.test(line)) socket.end("221 bye\r\n");
+        else socket.write("250 ok\r\n");
+      }
+    });
+  });
+  return {
+    mails,
+    start: () => new Promise<void>((resolve) => server.listen(4198, resolve)),
+    stop: () => void server.close(),
+    /** Waits (up to 5 s) for `n` emails mentioning `about`: they go out after the API has answered. */
+    async arrived(n: number, about: string) {
+      const mine = () => mails.filter((m) => m.raw.includes(about));
+      for (let i = 0; i < 50 && mine().length < n; i++) await new Promise((r) => setTimeout(r, 100));
+      return mine();
+    },
+  };
+}
 
 const BASE = "http://localhost:4199";
 let server: ChildProcess | null = null;

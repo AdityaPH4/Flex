@@ -30,6 +30,15 @@ export const env = {
   // The tech person: signs in to the admin dashboard with Google and sees only the Tickets page, with the
   // employees' Technical Issue tickets (routes/tickets.ts). Empty = HR (ADMIN_EMAIL) gets those tickets too.
   techEmail: (process.env.TECH_EMAIL ?? "").trim().toLowerCase(),
+  // Each new ticket is emailed to its team's inbox (routes/tickets.ts) from the SMTP mailbox below (lib/mail.ts).
+  // Empty inbox = no email for that kind of ticket; empty SMTP_HOST = no email at all.
+  ticketInbox: { TECHNICAL: (process.env.TICKET_EMAIL_TECH ?? "").trim(), HR_BENEFITS: (process.env.TICKET_EMAIL_HR ?? "").trim() },
+  smtp: {
+    host: process.env.SMTP_HOST ?? "",
+    port: Number(process.env.SMTP_PORT || 465),
+    user: process.env.SMTP_USER ?? "",
+    pass: process.env.SMTP_PASS ?? "",
+  },
   // Testing-phase tools in the admin dashboard (the "Update balance" tab).
   // Leave unset in production: the tab disappears and its endpoint 404s.
   testTools: process.env.ENABLE_TEST_TOOLS === "true",
