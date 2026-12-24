@@ -8,11 +8,13 @@ import type { Transaction } from "../api/types";
 
 export function TransactionRow({
   transaction,
-  onPress,
+  onPress: onPressProp,
 }: {
   transaction: Transaction;
   onPress?: () => void;
 }) {
+  // A rejected payment has nothing to open: its details are on the row already.
+  const onPress = transaction.status === "void" ? undefined : onPressProp;
   const Wrapper = onPress ? Pressable : View;
   const voucher = !!transaction.voucher;
   return (

@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Pressable } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Pressable, AppState } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ReceiptText, History as HistoryIcon, Wallet, TrendingDown, LogOut, CalendarClock } from "lucide-react-native";
@@ -14,6 +14,8 @@ import { OfflineBanner } from "@/components/OfflineBanner";
 import { InstallAppBanner } from "@/components/InstallAppBanner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { formatMoney } from "@/utils/money";
+import { LIVE_CHECK_MS } from "@/utils/live";
+import { useInProgress } from "@/live/InProgressProvider";
 import { colors, radii, shadows, spacing, type as t } from "@/theme/tokens";
 
 // "2026-10-31" -> "31 Oct 2026". Parsed as UTC so the day never shifts with the phone's timezone.
@@ -27,6 +29,7 @@ export default function HomeScreen() {
 
   const [balance, setBalance] = useState<CurrentBalance | null>(null);
   const [recent, setRecent] = useState<Transaction[]>([]);
+  const inProgress = useInProgress(); // payments the cashier hasn't answered yet (the bar above the tab bar shows them)
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -75,6 +78,40 @@ export default function HomeScreen() {
     }, [load, isBootstrapping])
   );
 
+  // Live: while Home is open, check every second whether the balance (an admin update, a voucher, a payment
+  // accepted at the cashier) differs from what is shown, and reload everything the moment it does. Also checks at
+  // once when the app comes back from the background.
+  const balanceJson = JSON.stringify(balance);
+  useFocusEffect(
+    useCallback(() => {
+      if (isBootstrapping || !hasLoadedOnce) return;
+      const check = async () => {
+        try {
+          if (JSON.stringify(await api.currentBalance()) !== balanceJson) load();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) logout();
+          // anything else = offline or a blip: try again on the next tick
+        }
+      };
+      const timer = setInterval(check, LIVE_CHECK_MS);
+      const sub = AppState.addEventListener("change", (s) => s === "active" && check());
+      return () => {
+        clearInterval(timer);
+        sub.remove();
+      };
+    }, [isBootstrapping, hasLoadedOnce, balanceJson, load, logout])
+  );
+
+  // A payment started or was answered at the cashier (the set shown in the bar changed): refresh the balance and
+  // the recent list too.
+  const inProgressIds = inProgress.map((txn) => txn.id).join(",");
+  const seenIds = useRef(inProgressIds);
+  useEffect(() => {
+    if (seenIds.current === inProgressIds) return;
+    seenIds.current = inProgressIds;
+    if (hasLoadedOnce) load();
+  }, [inProgressIds, hasLoadedOnce, load]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     await load();
@@ -101,7 +138,7 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, inProgress.length > 0 && styles.scrollContentWithBar]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.gold} />}
       >
         <View style={styles.brandRow}>
@@ -254,6 +291,7 @@ const styles = StyleSheet.create({
   loadingFill: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md },
   loadingText: { ...t.body, color: colors.textSecondary },
   scrollContent: { padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.lg },
+  scrollContentWithBar: { paddingBottom: 140 }, // room for the in-progress bar above the tab bar
   brandRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   brandGroup: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   brandName: { ...t.h1, color: colors.textPrimary, letterSpacing: 1 },

@@ -27,7 +27,10 @@ and things to be careful not to break.
   no). Digitory is still updated by hand, but each payer has a "Reject" button
   (`POST /api/cashier/payments/:id/reject`): it voids the payment (`status` void,
   `voidedAt`), returns the amount to that month's balance, and the employee's app
-  (polling `GET /api/me/benefits/transactions/:id/status` while the code is shown)
+  (polling `GET /api/me/benefits/transactions/:id/status` while the code is shown; leaving that screen
+  keeps the payment as a swipeable "Payment in progress" bar above the tab bar on EVERY tab (the tabs layout renders it; data from `src/live/InProgressProvider.tsx`), `PaymentInProgressBar.tsx`, fed by
+  `GET /api/me/benefits/transactions/in-progress`, tapping it reopens the waiting screen with the same OTP; a rejected
+  row in History/Recent is not tappable)
   shows "Payment Rejected" and returns to the payment form with that bill's
   outlet/amount/bill no. still filled in, to pay again (new idempotency key).
   "Accept" asks for confirmation, then `POST /api/cashier/payments/accept`
@@ -54,16 +57,12 @@ and things to be careful not to break.
    types it into Digitory. Our backend never calls Digitory and Digitory never
    calls us; nothing verifies the OTP in real time and Digitory processes the
    payment independently. Several employees can pay one bill (each from their
-   own allowance, each with their own OTP): the cashier screen shows ONE card
-   per (outlet, bill number) with the bill's total and every payer + OTP, and
-   `POST /admin/reconcile` (`backend/src/routes/admin.ts`) matches an uploaded
-   Digitory ledger against our payments by BILL NUMBER (not by OTP) within the
-   month of each ledger row's date - ledger rows for one bill + wallet are
-   summed and squared off against what that employee paid on that bill
-   (allowance part only); bill not found / wallet didn't pay it / amount
-   mismatch / bill number at two outlets are flagged with a specific reason.
-   The ledger's bill-number column name is guessed (`BILL_CANDIDATES` in
-   `backend/public/admin/app.js`) until Digitory's real export confirms it.
+   own allowance): **the whole bill shares ONE OTP** (`BillGroup`, see item 10) and the
+   cashier screen shows ONE card per (outlet, bill number) with the bill's total, that one OTP and every payer, and
+   `POST /admin/reconcile` matches Digitory's **Discount Report** (CSV) by the
+   Treat OTP the cashier types into each order's Discount Comment (`backend/src/lib/reconcile.ts`;
+   since 2026-12-02, the person's request): the order must be for that OTP's bill number, the
+   bill accepted in Treat, and the Discount Amount equal to the bill's Treat total. See item 7.
 
 2. **Login is Google Sign-In, not phone/OTP.** The original phone + SMS OTP
    login (`/auth/otp/*`) was replaced with Google Sign-In
@@ -95,12 +94,12 @@ and things to be careful not to break.
    works through the end of that day (IST) and is refused after it. "Revoke
    balance" (admin, ANY employee - made unconditional at the person's request)
    lowers the month's allowance to what was used and signs them out of the app
-   on every device (`Session.revokedAt`), and stamps `BenefitPeriod.revokedAt`. Google sign-in then answers exactly like an unknown email (`google_account_not_registered`, `backend/src/routes/auth.ts`) for the rest of that month, unless the balance is given back (the admin's "Undo revoke" on the Employees tab's Revoked Balance table, `POST /employees/:code/undo-revoke`, which restores `allowanceBeforeRevoke`; or a re-import raising the allowance above used) - changed 2026-11-10 at the person's request; it used to let them sign in and see 0.
+   on every device (`Session.revokedAt`), and stamps `BenefitPeriod.revokedAt`. Google sign-in then answers exactly like an unknown email (`google_account_not_registered`, `backend/src/routes/auth.ts`) for the rest of that month, unless the balance is given back (the admin's "Undo revoke" on the Employees tab's Revoked Balance table, `POST /employees/:code/undo-revoke`, which restores `allowanceBeforeRevoke` and the vouchers the revoke cancelled (since 2026-12-03, matched by the revoke's `revokedAt`); or a re-import raising the allowance above used) - changed 2026-11-10 at the person's request; it used to let them sign in and see 0.
    Once the wallet's valid-to (or last working) day is over, the app's Home
    shows "No balance detected / Please contact HR" instead of the wallet.
 
 4. **The admin dashboard is for ONE person only: the `ADMIN_EMAIL` env var
-   (Pallavi, pallavi@ph4.in).** Google Sign-In (that email only) lets her in
+   (Pallavi, pallavi@ph4.in)** - plus, since 2026-12-16, the tech person (`TECH_EMAIL`) for the Tickets page only (item 14). Google Sign-In (that email only) lets her in
    and lets her set her own password (`AdminCredential` table, scrypt hash);
    afterwards she signs in with the password, 5 wrong tries lock password
    sign-in for 8 hours account-wide (Google sign-in lifts it). Admin tokens
@@ -116,11 +115,14 @@ and things to be careful not to break.
 6. **Monthly benefit periods do NOT carry over unused balance** - this was
    an explicit product requirement, not a bug. See `backend/src/lib/period.ts`.
 
-7. **The reconciliation CSV import guesses Digitory's column names** (see
-   `BILL_CANDIDATES` in `backend/public/admin/app.js`) because the
-   person has never gotten Digitory's actual export format confirmed. If
-   they get real documentation from Digitory, update the candidate lists
-   rather than assuming the column names are fixed.
+7. **Reconciliation reads Digitory's Discount Report (format taken 2026-12-02 from a sample file the person gave; its rows are sample data, not real).**
+   Title line ("Discount Report, Toit(Toit - Bengaluru), , From : 01-Nov-2026  To : 07-Nov-2026"), header
+   row starting "Order Number" (Date, Time, Employee Name, Discount Name, Discount %, Modifiers, Qty, Total
+   Sales, Discount Amount, Discount Reason, Discount Comment, ...), an "Open Discount" summary line, one
+   line per order followed by its item lines and a "Total Tax" line, and a closing "Total" line. The admin
+   page (`readDiscountReport` in `backend/public/admin/app.js`) finds columns by header name and sends only
+   order lines. The person asked for "Discount Comment and Discount Quantity" to be shown and used; I read
+   "Discount Quantity" as the Discount Amount column (order lines have no quantity) - confirm if it comes up.
 
 8. **Vouchers (started 2026-11-19; employee side and cashier "Apply voucher" built).**
    An employee sets part of their redeemable balance aside as a voucher
@@ -136,12 +138,19 @@ and things to be careful not to break.
    `BenefitTransaction` (`voucherId` set, the owner's wallet) on that bill, so it is
    one more payer line and the card total rises by it. **Nothing is spent until the
    cashier presses Accept (2026-11-29, the person's request):** applying only sets the
-   voucher `pending` (the owner still sees it Active, balances and History unchanged);
+   voucher `pending` (the owner's Vouchers tab shows it "In progress" with its bill, live within ~1 s;
+   balances and History unchanged);
    Accept makes it `used` (`held` -> `used`), Reject sets it active again with nothing to
    undo; a pending voucher whose card nobody answered for 24 hours is released to the next till. The top-bar "Voucher" button (bill number + code) starts a card from a voucher
    alone (a guest paying with one). Still to build: what reconcile does with a
    voucher (the unused difference is lost, so the ledger amount can differ), and the
    admin side. Details: README "Vouchers".
+   **Discount vouchers (2026-12-16, the person's request):** a `Voucher` with `percent` set is "percent% off
+   one bill, up to `amount`", on the app's own **Discounts** tab (percent typed 1-100, "up to" slider in
+   Rs 50 steps). The cashier types bill no. + **bill total (tax included)** + code and Treat computes the
+   discount (`lib/discount.ts`); one per bill; refused if the bill's lines would exceed the total. The whole
+   ceiling is held; Accept spends only the discount and releases the rest. The cashier enters Treat's figure
+   in Digitory as a flat amount. Backend tests: `npm test` (scratch DB on port 5440 only, see README).
 
 9. **The employee chooses how much to redeem; there is no cash amount any more
    (2026-11-26).** The app's Add Payment form asks for "Amount to redeem" (up to
@@ -152,6 +161,44 @@ and things to be careful not to break.
    Allowance/Cash columns). The `cashAmount` column and the optional field on
    `POST /api/me/benefits/transactions` are kept so old rows and old app copies
    still work; the employee history still shows a cash note on old rows.
+
+10. **One bill, one OTP (2026-12-02) - and Join Payment was dropped, don't rebuild it unasked.**
+    Everyone paying the same bill number at the same outlet shares ONE OTP, held by a lean `BillGroup`
+    (`backend/src/lib/billGroup.ts`; payment's `groupId`; created inside the first payment's transaction under
+    a per-bill advisory lock; found again for 24 h). The second payer is shown the SAME code the first got; the
+    cashier card shows it once; a voucher applied at the cashier joins the bill's group too (shows the bill's OTP; if it is first on the bill it creates that OTP and a payment made afterwards gets the same one - the person's request, which reversed an earlier "no OTP for vouchers, only the code" request the same day). The person first asked for this together with a
+    4th "Join Payment" tab (QR join, Accept waiting for a head-count), then dropped all of that (rollback migration
+    `20261203120000_drop_bill_groups`) - and then said the shared OTP was the part they meant to keep, so
+    `20261203140000_bill_groups_shared_otp` re-adds only the table with the code. While a payment waits for the cashier its app screen lists everyone
+    paying the same bill (same outlet + bill number, last 24 h, cashier-applied voucher lines
+    flagged) with each share and the bill total (`billOf` in `backend/src/routes/me.ts`, in the
+    `GET /transactions/:id/status` reply; shown by `PaymentWaiting.tsx`). Details: README "Bill details on the waiting screen".
+
+11. **The app's screens poll to stay live (2026-12-02).** Home and the Vouchers tab check the server every
+    second while open (`mobile/src/utils/live.ts`) and reload when the balance, pending payments or vouchers
+    differ, so admin balance changes and cashier Accept/Reject/Apply-voucher show without switching tabs.
+    There is no push/SSE yet; if usage grows, SSE is the planned replacement (README "Live updates in the app").
+
+12. **The activity log is admin-only and plain English (2026-12-02, the person's request).** Only admin-portal
+    actions are written (`backend/src/lib/eventLog.ts`) - never the employee app or the cashier - and the
+    Activity log page shows sentences from `backend/src/lib/activityText.ts`, not routes or status codes. When
+    you add an admin action, save its facts with `setLog` and add its sentence there. The Export button offers
+    four lists (All, New joiners, Left this month, Revoked); their rule is `rosterWhere` in `admin.ts`.
+
+13. **The admin page notices a deploy (2026-12-02).** A tab left open across a deploy kept running the old
+    page (the person saw the old Reconcile error after the new one was live). `checkForNewVersion` in
+    `backend/public/admin/app.js` compares the page files' ETags every minute and on tab focus and shows a
+    "new version is ready, Reload" bar. It does not reload by itself, unlike the cashier screen, because the
+    admin may be mid-upload. Note the employee app's service worker (`/service-worker.js`, scope `/`) also sees
+    `/admin/` requests; it is network-first, so it doesn't serve stale admin files.
+
+14. **Employee support tickets live inside Treat; HR and department tickets go to Zoho (2026-12-16, the person's
+    decision).** The app's 5th tab is Help (History left the bar; Home still links to it). Two types: HR & Benefits
+    Query -> HR on the admin dashboard's Tickets page; Technical Issue -> the tech person (the person themself),
+    `TECH_EMAIL`, who signs in to `/admin` with Google and sees ONLY the Tickets page (their own token kind - the
+    person chose this over a shared password). No alerts yet. `backend/src/routes/tickets.ts`; README "Support
+    tickets". The Zoho side (HR top-up tickets, department tickets, BR-31/32) is NOT built: it needs a Zoho Desk
+    account with API access, and department accounts don't exist yet.
 
 ## Testing-only tool (remove before real production use)
 
@@ -239,18 +286,25 @@ and things to be careful not to break.
   The admin dashboard's Import/Export still match the real external
   wallet/POS system's own file formats (`data/Register Master-Wallet.xlsx`
   for the monthly HR upload) - see `backend/src/routes/admin.ts`.
-  **Reconcile is by bill number (see item 1).** The older code-based and
-  wallet-number-by-`Ledgers-7.csv` versions are commented out in `admin.ts` or
-  in git history, not live - don't revive them as the primary mechanism
-  without asking.
+  **Reconcile is by the Treat OTP in the Discount Report's comment (see items 1 and 7).** The older
+  bill-number, code-based and wallet-number-by-`Ledgers-7.csv` versions are commented out in `admin.ts`
+  or in git history, not live - don't revive them as the primary mechanism without asking.
 - **Import is all-or-nothing - every column is required on every row, except
   the optional `LWD`, `phone_number` and `enable_otp`.** An explicit decision (superseding an earlier one where only
   `email_id` was required and other columns were optional/nullable). The
-  whole file is validated upfront in `POST /employees/import`
-  (`backend/src/routes/admin.ts`) before any database write happens - if
-  even one row is missing one field, nothing is imported and the admin gets
-  back exactly which row(s)/field(s) are missing (`error:
-  "missing_required_fields"`, with an `issues` array), rendered as a
-  toast-style banner in `backend/public/admin/app.js`
-  (`formatMissingFieldsError`). Don't relax this back to per-row
+  whole file is checked upfront in `POST /employees/import`
+  (`backend/src/routes/admin.ts`): required cells, readable values (a date that
+  doesn't parse, or rolls over like 31/13/2026, is rejected, never saved blank),
+  no wallet or email twice, no email already on another wallet. Then it is saved
+  in ONE transaction, leavers included, so a failure mid-save undoes everything
+  (since 2026-12-03: "any error means reject all"). Rejections are `error:
+  "import_rejected"` with a `problems` array (row = position in the upload,
+  message "missing" or a short plain reason), shown one line per row with
+  Excel's row number (`formatImportProblems` in `backend/public/admin/app.js`;
+  fully empty rows are skipped there). Don't relax this back to per-row
   create-what-you-can leniency without asking first.
+- **An import sets each person's balance afresh (since 2026-12-03, the person's rule:
+  "counting starts from the moment the balance is updated").** The month's
+  allowance becomes the file's amount AND `used` restarts at 0, so spending before
+  the upload no longer counts; `held` (active vouchers) is kept. A re-upload
+  mid-month (e.g. to add one joiner) therefore refills EVERYONE in the file.

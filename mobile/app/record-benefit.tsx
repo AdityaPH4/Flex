@@ -12,17 +12,18 @@ import {
   Keyboard,
   Modal,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Crypto from "expo-crypto";
-import * as Clipboard from "expo-clipboard";
-import { X, ChevronDown, Copy, Check } from "lucide-react-native";
+import { X, ChevronDown } from "lucide-react-native";
 import { api, ApiError } from "@/api/client";
+import type { Bill, Transaction } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { Card } from "@/components/Card";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PaymentSuccess } from "@/components/PaymentSuccess";
+import { PaymentWaiting } from "@/components/PaymentWaiting";
 import { formatMoney, roundMoney } from "@/utils/money";
 import { colors, radii, spacing, shadows, type as t } from "@/theme/tokens";
 
@@ -30,12 +31,6 @@ import { colors, radii, spacing, shadows, type as t } from "@/theme/tokens";
 const BILL_NO_DIGITS = 8;
 
 const OUTLETS = ["TOIT Indiranagar", "TOIT Bagmane", "TOIT Pune"];
-
-function formatCode(code: string): string {
-  // "123456" -> "123 456" - easier to read aloud and easier for the cashier
-  // to hold in their head while typing it into Digitory.
-  return `${code.slice(0, 3)} ${code.slice(3)}`;
-}
 
 // Strips everything but digits and a single decimal point, capped at 2
 // decimal places - robust against a stray second "." (easy to fat-finger on
@@ -57,6 +52,15 @@ function cleanAmountInput(raw: string): string {
 export default function RecordBenefitScreen() {
   const router = useRouter();
   const { logout, isAuthenticated, isBootstrapping } = useAuth();
+  // Opened from Home's "Payment in progress" bar: go straight to that payment's waiting screen.
+  const { transaction: resumeRaw } = useLocalSearchParams<{ transaction?: string }>();
+  const [resume] = useState<Transaction | null>(() => {
+    try {
+      return resumeRaw ? (JSON.parse(resumeRaw) as Transaction) : null;
+    } catch {
+      return null;
+    }
+  });
   // This screen sits above the tabs, whose own sign-in check can't move it: once
   // signed out here (session revoked/expired), go to the login screen ourselves.
   useEffect(() => {
@@ -68,13 +72,15 @@ export default function RecordBenefitScreen() {
   // practice. Only cleared when the person edits the form afterward, since
   // that means they're now entering a genuinely different payment.
   const idempotencyKeyRef = useRef<string | null>(null);
-  const [outletName, setOutletName] = useState("");
+  const [outletName, setOutletName] = useState(resume?.outlet ?? "");
   const [outletPickerOpen, setOutletPickerOpen] = useState(false);
   const outletFieldRef = useRef<View>(null);
+  const billInputRef = useRef<TextInput>(null);
+  const amountInputRef = useRef<TextInput>(null);
   const [outletFieldRect, setOutletFieldRect] = useState({ x: 0, y: 0, width: 0, height: 0 });
-  const [amount, setAmount] = useState(""); // how much of their allowance they choose to redeem; the cashier collects the rest of the bill
-  const [billNo, setBillNo] = useState("");
-  const [notes, setNotes] = useState("");
+  const [amount, setAmount] = useState(resume ? String(resume.amount) : ""); // how much of their allowance they choose to redeem; the cashier collects the rest of the bill
+  const [billNo, setBillNo] = useState(resume?.billNo ?? "");
+  const [notes, setNotes] = useState(resume?.notes ?? "");
   const [submitting, setSubmitting] = useState(false);
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,7 +102,7 @@ export default function RecordBenefitScreen() {
       try {
         const balance = await api.currentBalance();
         if (!cancelled) setRedeemable(balance.remaining);
-        if (!cancelled && balance.remaining <= 0) {
+        if (!cancelled && !resume && balance.remaining <= 0) {
           setWalletEnded(!!balance.ended);
           setAllHeld(!balance.ended && (balance.held ?? 0) > 0);
           setAllowanceExhausted(true);
@@ -115,11 +121,11 @@ export default function RecordBenefitScreen() {
 
   // Once the payment is recorded, we switch this screen from the form into
   // showing the code generated for that specific transaction.
-  const [transactionId, setTransactionId] = useState<string | null>(null);
-  const [code, setCode] = useState<string | null>(null);
+  const [transactionId, setTransactionId] = useState<string | null>(resume?.id ?? null);
+  const [code, setCode] = useState<string | null>(resume?.reconciliationCode ?? null);
+  const [bill, setBill] = useState<Bill | null>(null); // everyone paying this bill, and its total
   const [codeLoading, setCodeLoading] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
-  const [codeCopied, setCodeCopied] = useState(false);
   // While "Payment in progress" is on screen we check what the cashier did:
   // accepted -> success tick; rejected -> back to this form, still filled in.
   const [rejected, setRejected] = useState(false);
@@ -127,44 +133,59 @@ export default function RecordBenefitScreen() {
 
   useEffect(() => {
     if (!transactionId || rejected || accepted) return;
-    const timer = setInterval(async () => {
+    const check = async () => {
       try {
         const s = await api.transactionStatus(transactionId);
         if (s.status === "void") setRejected(true);
         else if (s.accepted) setAccepted(true);
+        else {
+          // Other people paying the same bill show up here.
+          setBill(s.bill ?? null);
+        }
       } catch (err) {
         // Session ended meanwhile (revoked, expired, deactivated): no check can
         // succeed any more, so sign out instead of "Waiting..." forever.
         if (err instanceof ApiError && err.status === 401) logout();
         // anything else = offline or a blip: try again on the next tick
       }
-    }, 2500);
+    };
+    check(); // right away (a resumed payment has no bill details yet), then every 2.5 seconds
+    const timer = setInterval(check, 2500);
     return () => clearInterval(timer);
   }, [transactionId, rejected, accepted, logout]);
 
   // Rejected: show the same bill again so they can fix it and pay. A fresh
   // idempotency key, since the old one belongs to the voided payment.
   const backToForm = () => {
+    // The rejected amount is back in the balance; reload it so the form's "can redeem up to" limit is right.
+    api.currentBalance().then((b) => setRedeemable(b.remaining)).catch(() => {});
     idempotencyKeyRef.current = null;
     setTransactionId(null);
     setCode(null);
+    setBill(null);
     setCodeError(null);
-    setCodeCopied(false);
     setRejected(false);
-  };
-
-  const onCopyCode = async () => {
-    if (!code) return;
-    await Clipboard.setStringAsync(code);
-    setCodeCopied(true);
-    setTimeout(() => setCodeCopied(false), 1500);
   };
 
   const total = parseFloat(amount) || 0;
 
   // Their own choice, but never more than they can redeem (the server checks this again, atomically).
   const overBalance = redeemable != null && roundMoney(total) > redeemable;
-  const canSubmit = total > 0 && !overBalance && billNo.length === BILL_NO_DIGITS; // the bill number is mandatory: exactly 8 digits
+  // Fill in order: outlet, then the 8-digit bill number, then the amount. The next one to fill is outlined in
+  // gold and named above the button, so it's clear why Confirm Payment isn't active yet. Notes never block it.
+  const nextField = !outletName.trim()
+    ? "outlet"
+    : billNo.length !== BILL_NO_DIGITS
+      ? "bill"
+      : !(total > 0) || overBalance
+        ? "amount"
+        : null;
+  const canSubmit = nextField === null;
+  const nextStepHint = {
+    outlet: "Select the outlet to continue",
+    bill: "Enter the 8-digit bill number to continue",
+    amount: overBalance ? "Lower the amount to what you can redeem" : "Enter the amount to redeem to continue",
+  } as const;
   const [outletError, setOutletError] = useState(false);
 
   const fetchCode = useCallback(async (forTransactionId: string) => {
@@ -179,6 +200,11 @@ export default function RecordBenefitScreen() {
       setCodeLoading(false);
     }
   }, []);
+
+  // A resumed payment whose code was never created (it failed the first time): make it now.
+  useEffect(() => {
+    if (resume && !resume.reconciliationCode) fetchCode(resume.id);
+  }, [resume, fetchCode]);
 
   const onConfirmPress = () => {
     if (!outletName.trim()) {
@@ -235,17 +261,24 @@ export default function RecordBenefitScreen() {
     }
   };
 
+  const title = accepted
+    ? ""
+    : transactionId
+      ? "Payment in progress"
+      : "Add Payment";
+  const loadingForm = checkingBalance;
+
   return (
     <SafeAreaView style={styles.screen}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
         <View style={styles.header}>
-          <Text style={styles.title}>{accepted ? "" : transactionId ? "Payment in progress" : "Add Payment"}</Text>
+          <Text style={styles.title}>{title}</Text>
           <Pressable onPress={() => router.back()} style={styles.closeButton}>
             <X size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
 
-        {checkingBalance ? (
+        {loadingForm ? (
           <View style={styles.centerFill}>
             <ActivityIndicator color={colors.goldText} />
           </View>
@@ -258,38 +291,17 @@ export default function RecordBenefitScreen() {
           </View>
         ) : transactionId ? (
           <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-            <Card tone="gold" style={styles.codeCard}>
-              {codeLoading && !code ? (
-                <ActivityIndicator color={colors.goldText} />
-              ) : code ? (
-                <>
-                  <Text style={styles.codeLabel}>GIVE THIS CODE TO THE CASHIER</Text>
-                  <View style={styles.codeRow}>
-                    <Text style={styles.codeValue}>{formatCode(code)}</Text>
-                    <Pressable onPress={onCopyCode} hitSlop={10} style={styles.copyButton}>
-                      {codeCopied ? (
-                        <Check size={18} color={colors.goldText} />
-                      ) : (
-                        <Copy size={18} color={colors.goldText} />
-                      )}
-                    </Pressable>
-                  </View>
-                  <Text style={styles.codeSummary}>
-                    {formatMoney(total)}
-                    {outletName.trim() ? ` · ${outletName.trim()}` : ""}
-                  </Text>
-                </>
-              ) : (
-                <Text style={styles.codeError}>{codeError}</Text>
-              )}
-            </Card>
-            <View style={styles.waitingRow}>
-              <ActivityIndicator size="small" color={colors.textSecondary} />
-              <Text style={styles.waitingText}>Waiting for the cashier to accept…</Text>
-            </View>
+            <PaymentWaiting
+              code={code}
+              codeLoading={codeLoading}
+              codeError={codeError}
+              amount={total}
+              outlet={outletName.trim()}
+              bill={bill}
+            />
           </ScrollView>
         ) : (
-          <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+          <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             <View
               ref={outletFieldRef}
               style={styles.outletField}
@@ -309,7 +321,7 @@ export default function RecordBenefitScreen() {
                     setOutletPickerOpen(true);
                   });
                 }}
-                style={[styles.input, styles.selectInput, outletError && styles.inputError]}
+                style={[styles.input, styles.selectInput, nextField === "outlet" && styles.inputNext, outletError && styles.inputError]}
               >
                 <Text style={outletName ? styles.selectValue : styles.selectPlaceholder}>
                   {outletName || "Select Outlet"}
@@ -319,8 +331,28 @@ export default function RecordBenefitScreen() {
             </View>
 
             <View>
+              <Text style={styles.fieldLabel}>Bill No. (8 digits, required)</Text>
+              <TextInput
+                ref={billInputRef}
+                value={billNo}
+                onChangeText={(v) => {
+                  const digits = v.replace(/[^0-9]/g, "").slice(0, BILL_NO_DIGITS);
+                  setBillNo(digits);
+                  idempotencyKeyRef.current = null; // a different bill is a different payment
+                  if (digits.length === BILL_NO_DIGITS && !amount) amountInputRef.current?.focus(); // on to the amount
+                }}
+                placeholder="8-digit bill number"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="number-pad"
+                maxLength={BILL_NO_DIGITS}
+                style={[styles.input, nextField === "bill" && styles.inputNext]}
+              />
+            </View>
+
+            <View>
               <Text style={styles.fieldLabel}>Amount to redeem</Text>
               <TextInput
+                ref={amountInputRef}
                 value={amount}
                 onChangeText={(v) => {
                   setAmount(cleanAmountInput(v));
@@ -329,7 +361,7 @@ export default function RecordBenefitScreen() {
                 placeholder="₹0"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="decimal-pad"
-                style={styles.input}
+                style={[styles.input, nextField === "amount" && styles.inputNext]}
               />
               <Text style={[styles.hint, overBalance && styles.hintError]}>
                 {overBalance
@@ -338,22 +370,6 @@ export default function RecordBenefitScreen() {
                     ? `You can redeem up to ${formatMoney(redeemable)}. Pay the remaining bill amount at the counter using any other payment method.`
                     : "Pay the remaining bill amount at the counter using any other payment method."}
               </Text>
-            </View>
-
-            <View>
-              <Text style={styles.fieldLabel}>Bill No. (8 digits, required)</Text>
-              <TextInput
-                value={billNo}
-                onChangeText={(v) => {
-                  setBillNo(v.replace(/[^0-9]/g, "").slice(0, BILL_NO_DIGITS));
-                  idempotencyKeyRef.current = null; // a different bill is a different payment
-                }}
-                placeholder="8-digit bill number"
-                placeholderTextColor={colors.textMuted}
-                keyboardType="number-pad"
-                maxLength={BILL_NO_DIGITS}
-                style={styles.input}
-              />
             </View>
 
             <View>
@@ -393,6 +409,7 @@ export default function RecordBenefitScreen() {
                     setOutletPickerOpen(false);
                     setOutletError(false);
                     idempotencyKeyRef.current = null; // different payment now
+                    if (billNo.length !== BILL_NO_DIGITS) setTimeout(() => billInputRef.current?.focus(), 150); // on to the bill number, once the picker has closed
                   }}
                   style={styles.dropdownOption}
                 >
@@ -440,7 +457,7 @@ export default function RecordBenefitScreen() {
         />
 
         {/* No button while the payment is in progress: they wait for the cashier (the X still closes). */}
-        {!checkingBalance && !allowanceExhausted && (!transactionId || accepted) && (
+        {!loadingForm && !allowanceExhausted && (!transactionId || accepted) && (
           <View style={styles.footer}>
             {accepted ? (
               <PrimaryButton
@@ -453,12 +470,15 @@ export default function RecordBenefitScreen() {
                 }}
               />
             ) : (
-              <PrimaryButton
-                label="Confirm Payment"
-                onPress={onConfirmPress}
-                loading={submitting}
-                disabled={!canSubmit}
-              />
+              <>
+                {nextField && <Text style={styles.nextHint}>{nextStepHint[nextField]}</Text>}
+                <PrimaryButton
+                  label="Confirm Payment"
+                  onPress={onConfirmPress}
+                  loading={submitting}
+                  disabled={!canSubmit}
+                />
+              </>
             )}
           </View>
         )}
@@ -500,6 +520,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   inputError: { borderColor: colors.danger },
+  inputNext: { borderColor: colors.gold, borderWidth: 2 }, // the field to fill next
   selectInput: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   selectValue: { ...t.body, color: colors.textPrimary },
   selectPlaceholder: { ...t.body, color: colors.textMuted },
@@ -516,7 +537,7 @@ const styles = StyleSheet.create({
   },
   dropdownOption: { paddingVertical: spacing.md, paddingHorizontal: spacing.md },
   dropdownOptionText: { ...t.body, color: colors.textPrimary },
-  centerFill: { flex: 1, alignItems: "center", justifyContent: "center" },
+  centerFill: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.lg },
   notesInput: { minHeight: 72, textAlignVertical: "top" },
   totalCard: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   totalLabel: { ...t.h2, color: colors.textSecondary },
@@ -525,20 +546,5 @@ const styles = StyleSheet.create({
   hint: { ...t.caption, color: colors.textSecondary, marginTop: spacing.xs },
   hintError: { color: colors.danger },
   footer: { padding: spacing.lg },
-  codeCard: { alignItems: "center", paddingVertical: spacing.xxl, gap: spacing.sm },
-  codeLabel: { ...t.label, color: colors.textSecondary, textTransform: "uppercase" },
-  codeValue: { ...t.heroNumber, color: colors.goldText, letterSpacing: 4 },
-  codeRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  copyButton: {
-    width: 32,
-    height: 32,
-    borderRadius: radii.pill,
-    backgroundColor: colors.goldSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  codeSummary: { ...t.bodyMedium, color: colors.textPrimary, textAlign: "center", marginTop: spacing.xs },
-  codeError: { ...t.body, color: colors.danger, textAlign: "center" },
-  waitingRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
-  waitingText: { ...t.body, color: colors.textSecondary },
+  nextHint: { ...t.caption, color: colors.goldText, textAlign: "center", marginBottom: spacing.sm },
 });

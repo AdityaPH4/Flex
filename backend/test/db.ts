@@ -1,0 +1,78 @@
+// Test harness: a real server and a scratch database. Import this FIRST in a test file.
+// backend/.env points at production RDS, so this refuses any database but the scratch one on port 5440.
+import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
+
+const SCRATCH = "postgresql://postgres@localhost:5440/treat_test?schema=toit_benefits";
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? SCRATCH;
+if (!process.env.DATABASE_URL.includes("localhost:5440")) throw new Error("tests only run against the scratch database on localhost:5440");
+Object.assign(process.env, { JWT_SECRET: "test", GOOGLE_CLIENT_ID: "test", CASHIER_PASSWORD: "test", PORT: "4199", ADMIN_EMAIL: "hr@test.local", TECH_EMAIL: "tech@test.local" });
+
+const BASE = "http://localhost:4199";
+let server: ChildProcess | null = null;
+
+export async function startServer() {
+  // Something already on the port would answer instead of the server spawned here (which then dies on
+  // EADDRINUSE), so the tests would check old code against whatever database it uses. Refuse.
+  const already = await fetch(`${BASE}/health`).then(() => true, () => false);
+  if (already) throw new Error("port 4199 is already in use: stop that server before running the tests");
+  const root = path.join(__dirname, "..");
+  server = spawn(path.join(root, "node_modules/.bin/tsx"), ["src/server.ts"], { cwd: root, env: process.env, stdio: "ignore" });
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(`${BASE}/health`)).ok) return; } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("test server did not start");
+}
+
+export async function stopServer() {
+  server?.kill();
+  const { prisma } = await import("../src/db");
+  await prisma.$disconnect();
+}
+
+/** Empties every table in the scratch schema. */
+export async function resetDb() {
+  const { prisma } = await import("../src/db");
+  const tables = await prisma.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname = 'toit_benefits' AND tablename <> '_prisma_migrations'`;
+  await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `toit_benefits."${t.tablename}"`).join(", ")} CASCADE`);
+}
+
+/** An active employee with this month's period at `allowance`, and a signed-in session token. */
+export async function makeEmployee(code: string, allowance: number) {
+  const { prisma } = await import("../src/db");
+  const { signSessionToken } = await import("../src/lib/jwt");
+  const role = await prisma.role.upsert({ where: { name: `Test ${allowance}` }, update: {}, create: { name: `Test ${allowance}`, monthlyAllowance: allowance } });
+  const employee = await prisma.employee.create({ data: { employeeCode: code, name: `Employee ${code}`, email: `${code}@test.local`, roleId: role.id } });
+  const now = new Date();
+  const period = await prisma.benefitPeriod.create({ data: { employeeId: employee.id, year: now.getFullYear(), month: now.getMonth() + 1, allowance } });
+  const session = await prisma.session.create({ data: { employeeId: employee.id, deviceId: `dev-${code}` } });
+  const token = signSessionToken({ sessionId: session.id, employeeId: employee.id, deviceId: session.deviceId });
+  return { employee, period, token };
+}
+
+export async function api(urlPath: string, opts: { token?: string; method?: string; body?: unknown } = {}) {
+  const res = await fetch(BASE + urlPath, {
+    method: opts.method ?? (opts.body ? "POST" : "GET"),
+    headers: { "Content-Type": "application/json", ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as any };
+}
+
+export async function cashierToken() {
+  const { body } = await api("/api/cashier/login", { body: { password: "test" } });
+  return body.token as string;
+}
+
+export async function periodOf(employeeId: string) {
+  const { prisma } = await import("../src/db");
+  const p = await prisma.benefitPeriod.findFirstOrThrow({ where: { employeeId } });
+  return { held: Number(p.held), used: Number(p.used) };
+}
+
+/** Admin dashboard tokens: HR (the ADMIN_EMAIL admin) and the tech person (TECH_EMAIL). */
+export async function staffTokens() {
+  const { signAdminToken, signTechToken } = await import("../src/lib/jwt");
+  return { hr: signAdminToken(), tech: signTechToken() };
+}

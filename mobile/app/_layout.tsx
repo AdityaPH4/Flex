@@ -46,6 +46,8 @@ export default function RootLayout() {
           <Stack.Screen name="login" />
           <Stack.Screen name="record-benefit" options={{ presentation: "modal" }} />
           <Stack.Screen name="transaction-detail" options={{ presentation: "modal" }} />
+          <Stack.Screen name="new-ticket" options={{ presentation: "modal" }} />
+          <Stack.Screen name="ticket" options={{ presentation: "modal" }} />
         </Stack>
       </AuthProvider>
     </SafeAreaProvider>

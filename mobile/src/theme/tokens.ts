@@ -9,6 +9,9 @@
  * colors - everything stays warm-toned, including the neutrals.
  */
 
+// Height of the bottom tab bar (app/(tabs)/_layout.tsx); the "Payment in progress" bar floats just above it.
+export const TAB_BAR_HEIGHT = 84;
+
 export const colors = {
   // Background - warm cream, not stark white
   bg: "#F7F4EF",

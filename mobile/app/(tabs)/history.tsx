@@ -11,6 +11,7 @@ import { TransactionRow } from "@/components/TransactionRow";
 import { businessMonthLabel } from "@/utils/businessDay";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useInProgress } from "@/live/InProgressProvider";
 import { colors, radii, shadows, spacing, type as t } from "@/theme/tokens";
 
 type Row = { kind: "header"; label: string } | { kind: "txn"; txn: Transaction };
@@ -33,6 +34,7 @@ export default function HistoryScreen() {
   const router = useRouter();
   const isOnline = useIsOnline();
   const { profile, cachedIdentity, logout, isBootstrapping } = useAuth();
+  const inProgress = useInProgress(); // room at the bottom for the "Payment in progress" bar
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -139,7 +141,7 @@ export default function HistoryScreen() {
         <FlatList
           data={rows}
           keyExtractor={(row, i) => (row.kind === "header" ? `h-${row.label}-${i}` : row.txn.id)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, inProgress.length > 0 && styles.listContentWithBar]}
           onEndReachedThreshold={0.4}
           onEndReached={loadMore}
           ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.goldText} style={{ marginTop: spacing.lg }} /> : undefined}
@@ -188,6 +190,7 @@ const styles = StyleSheet.create({
   },
   signOutButtonPressed: { opacity: 0.7 },
   listContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
+  listContentWithBar: { paddingBottom: 140 }, // room for the in-progress bar above the tab bar
   monthHeader: { ...t.label, color: colors.textMuted, textTransform: "uppercase", marginTop: spacing.lg, marginBottom: spacing.xs },
   centerFill: { flex: 1, alignItems: "center", justifyContent: "center" },
   emptyText: { ...t.body, color: colors.textMuted },

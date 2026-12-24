@@ -200,7 +200,10 @@ needing EAS at all.
   Digitory (nor Digitory us) and nothing verifies the code in real time -
   Digitory processes the payment itself. Several employees can pay the same
   bill, each from their own allowance (a table splitting one bill): each is a
-  separate payment, with its own OTP, sharing one bill number.
+  separate payment, but **the whole bill shares ONE OTP** - whoever pays that bill
+  number at that outlet, first or last, is shown the same code (`BillGroup`, see
+  "One OTP per bill" below). While a payment waits for the cashier, its app screen
+  lists everyone paying that bill and the bill's total (see "Bill details on the waiting screen").
 - **The cashier screen shows one card per bill.** A screen at the till
   (`/cashier`, see "Cashier screen" below) shows each bill as soon as someone
   pays (part of) it: the bill number, the amount redeemed across everyone who
@@ -211,19 +214,24 @@ needing EAS at all.
   bill on its live board until it is accepted and has an "All Transactions" tab for
   the whole day. It is read-only - it changes nothing and verifies
   nothing; Digitory is still updated by hand.
-- **Reconciling later is automated, by bill number.** `POST
-  /api/admin/reconcile` matches an admin-uploaded Digitory ledger export
-  against our payments by bill number (within the month of each ledger row's
-  own date). Ledger rows for one bill + wallet are added up and compared with
-  what that employee paid on that bill (the allowance part - cash never
-  reaches the wallet ledger); a row without a wallet number is compared with
-  the whole bill. Bill not found, a wallet that didn't pay it, an amount
-  mismatch, or a bill number used at two outlets (each outlet numbers its own
-  bills; the wallet number normally tells them apart) is flagged into an
-  "unreconciled" bucket with a specific reason. The real ledger sample on
-  hand (`data/Ledgers-7.csv`) predates this and has no bill-number column -
-  the column name is guessed from candidates (`BILL_CANDIDATES` in
-  `backend/public/admin/app.js`) until a real sample confirms it.
+- **Reconciling later is automated, by OTP (since 2026-12-02).** The admin uploads Digitory's
+  **Discount Report** (CSV) on the Reconcile page. The cashier types the bill's Treat OTP into each
+  order's **Discount Comment** when settling it under Open Discounts. The page reads the report (title
+  line with From / To dates, the header row, one line per order with its Order Number, then that order's
+  item lines and a "Total Tax" line, an "Open Discount" summary line and a closing "Total" line; only the
+  order lines matter) and `POST /api/admin/reconcile` (`backend/src/lib/reconcile.ts`) matches each order:
+  the 6-digit OTP in the comment (also written "488 855" or "488-855") leads to the Treat bill with that
+  code, issued in the order's month (or the month either side). The order must be for that bill number, the
+  bill must be accepted in Treat, and the order's **Discount Amount** must equal what Treat recorded for
+  the bill (every payer plus any voucher the cashier applied). Each order gets a category and the page has
+  one tab per category, with counts and a line saying what it means: **Matched**, **Amount mismatch**,
+  **Wrong bill** (the OTP belongs to another bill number), **Not accepted in Treat**, **Rejected in Treat**,
+  **OTP used twice**, **Unknown OTP** (never issued, usually a typo), **No OTP** (the comment has none, so
+  the discount can't be traced to Treat) and **Missing from Digitory** (bills Treat accepted during the
+  report's business days, 3am to 3am IST, whose OTP is on no order). The totals line compares
+  what Digitory discounted on orders with an OTP with what Treat recorded. Someone who paid the same bill
+  more than once (two Add Payments) counts as one payer: their amounts are added up and shown as one line,
+  e.g. "Aditya Singh ₹40.00 (2 payments)" (`payersOf` in `reconcile.ts`).
 - **Balance enforcement (for the separate "Record Benefit" self-entry flow)
   still happens in one atomic SQL statement.** See `backend/src/lib/spend.ts`
   - the update `used = used + amount WHERE used + amount <= allowance` either
@@ -239,16 +247,12 @@ needing EAS at all.
 
 ## Known MVP simplifications (worth revisiting before real production use)
 
-- **Digitory's real ledger export hasn't been seen with a bill-number
-  column.** `POST /api/admin/reconcile` does automated bill-number matching
-  (see "How the Digitory hand-off flow works" above), but it's only been
-  verified against hand-built test data - the actual column name and format
-  should be confirmed against a real export.
-- **Bill numbers are only as unique as the outlet's numbering.** Two outlets
-  can both have a bill 1001 in a month; the wallet number in the ledger row
-  disambiguates, otherwise the row is flagged, not guessed. Nothing stops two
-  employees (or one, twice) from entering the same bill number - that is the
-  split-bill case - so a typo'd bill number simply won't reconcile.
+- **Reconciliation depends on the cashier typing the OTP into Digitory's Discount Comment.** An order
+  without it lands in "No OTP" and can't be traced. The Discount Report's outlet name ("Toit - Bengaluru")
+  is not mapped to Treat's outlet names yet, so "Missing from Digitory" lists accepted bills from every
+  outlet in the report's dates.
+- **Bill numbers are only as unique as the outlet's numbering.** Two outlets can both have a bill 1001 in
+  a month; the OTP decides which Treat bill an order is, and the order number must equal that bill's number.
 - **The OTP has no real expiry enforcement.** `expiresAt` on
   `ReconciliationCode` is informational only; nothing rejects a code after
   that time, since nothing verifies the code at all.
@@ -273,6 +277,8 @@ needing EAS at all.
   (`.env`). She proves it is her with Google Sign-In once, sets her own
   password, and after that signs in with it. Not per-admin accounts: move to
   real accounts if more people need access or you want an audit trail.
+  (Since 2026-12-16 one more person, `TECH_EMAIL`, can sign in, but only to the
+  Tickets page - see "Support tickets".)
 
 ## Admin dashboard
 
@@ -305,6 +311,67 @@ passwords lock password sign-in for 8 hours; Google sign-in lifts the lock.
 Source: `backend/src/routes/admin.ts` (API) and `backend/public/admin/`
 (the actual page - plain HTML/CSS/JS, no build step, no framework).
 
+## Admin: exports and the activity log
+
+*(Since 2026-12-02.)* **Export** on the Import / Export page downloads one of four lists, all in the import's
+column shape so they can be edited and uploaded again: **All employees** (active), **New joiners** (added this
+month), **Left this month**, and **Revoked this month** (this one adds a "Revoked on" column).
+`GET /api/admin/employees/export?category=all|joiners|leavers|revoked` (default all). The joiners / leavers /
+revoked rule lives once in `rosterWhere` (`backend/src/routes/admin.ts`) and also feeds the dashboard's
+roster-changes panels, so a panel and its download always agree. An empty list shows a message instead of a file.
+
+The **Activity log** is for HR and the admin only: it records what is done in the admin portal - signing in
+(including wrong passwords), setting the password, importing or downloading the employee list, revoking or
+giving back a balance, the testing balance-update tool, and Digitory ledger checks - and nothing else. What
+employees do in the app and what the cashier does at the till is never written (the server also deletes any such
+rows left from older versions when it starts). Each row is shown as a plain sentence - "Revoked ₹4,900 from Lata
+Iyer (wallet 1234) for this month and signed them out of the app on 1 device", "Tried to import the employee
+list - Some rows in the file were missing required details, so nothing was imported." - with Done / Didn't work,
+never a route or a status code. The wording lives in `backend/src/lib/activityText.ts`; the admin routes save the
+names and counts it needs with `setLog` (`backend/src/lib/eventLog.ts`). Looking at a page is not logged, and
+rows are kept 20 days. `GET /api/admin/events?search=&days=`.
+
+## One OTP per bill
+
+*(Since 2026-12-02.)* Every employee who pays the same bill number at the same outlet is put in one `BillGroup`
+(`backend/src/lib/billGroup.ts`; the group found again for 24 hours, the cashier board's window). The group holds
+the bill's **single OTP**, so the second, third... payer is shown exactly the code the first payer got, and the
+cashier's card shows that one code once. It is created inside the first payment's own database transaction under a
+per-bill lock, so two people paying a new bill at the same instant still share one code, and a payment that fails
+(say, not enough balance) leaves no group behind. The code is also written once to `ReconciliationCode` (against
+the first payer's payment), which keeps codes unique per month and feeds the admin's list of OTPs; later payers get
+no row of their own - `GET /api/me/benefits/transactions` (and Home's in-progress card), the cashier's card and
+`POST /api/me/benefits/reconciliation-code` all answer with the group's code. A rejected payer doesn't change the
+code (the others keep it, and paying again gets it back). **A voucher the cashier applies to the bill joins it like any payer and shows the bill's OTP**
+(shown as OTP). If nobody has paid that bill yet, the voucher opens the bill and creates the OTP, and whoever
+pays the same bill afterwards is shown that same code. Payments from before groups existed keep their own codes.
+
+## Bill details on the waiting screen
+
+*(Since 2026-12-02.)* When several employees pay one bill, each one's "Payment in progress" screen shows the bill's
+OTP and, under it, **who else is paying that bill, what each of them redeemed, and the bill's total** -
+the same figures the cashier's card shows. It refreshes every 2.5 seconds, so someone who pays a minute later
+appears on its own; a rejected payer disappears. The list is built by `billOf` in `backend/src/routes/me.ts`
+(confirmed payments with the same outlet and bill number from the last 24 hours, the cashier board's window) and
+comes back as `bill: { total, payers: [{ name, amount, you, voucher }] }` in `GET
+/api/me/benefits/transactions/:id/status` (null once the cashier has answered). A voucher the cashier applied to
+the bill is listed too, tagged "Voucher", so the total matches the card. A bill paid by one person shows no list.
+
+*A bigger "Join Payment" idea (a 4th tab to start a join and scan a QR, Accept waiting for a head-count) was built and
+rolled back the same day; only the shared OTP above and this list were kept.*
+
+## Live updates in the app
+
+*(Since 2026-12-02.)* The employee app has no push channel; its screens poll while they are open
+(`LIVE_CHECK_MS`, 1 s, in `mobile/src/utils/live.ts`). **Home** asks for the balance and the pending payments
+every second and reloads everything the moment either differs from what is shown, so a balance the admin
+changes, a voucher spent or a payment accepted at the cashier shows within about a second, with no tab
+switching. The **Vouchers** tab does the same for the voucher list (a voucher going In progress / Used /
+Active again) and the balance. Both also check at once when the app returns from the background. The payment
+waiting screen polls every 2.5 s. Each check is a couple of light queries (1-3 ms); if many phones are ever
+open at once, the next step is a server-sent-events stream instead of polling. A phone that is locked or in
+the background pauses its timers, so it catches up when the app is opened again.
+
 ## Vouchers
 
 An employee can set part of their redeemable balance aside as a **voucher**
@@ -322,6 +389,9 @@ share, copy, revoke.
   `expired` (balances never carry over, so the held amount disappears with its period).
 - **Admin "Revoke balance"** cancels the employee's active vouchers and clears `held`,
   so a code already shared can't spend on someone who was cut off.
+- **Note.** The create sheet has an optional note (up to 60 characters, `Voucher.note`), e.g. who the
+  voucher is for. Only the owner sees it, on the voucher card; not the cashier, not the WhatsApp message.
+  It can't be edited after the voucher is made.
 - **WhatsApp.** The app opens `https://wa.me/?text=...` with the message filled in; the
   employee picks the recipient. Nothing is sent by our backend.
 - **At the till.** On a bill's card on the cashier screen, **Apply voucher** asks for
@@ -330,13 +400,15 @@ share, copy, revoke.
   voucher; hidden while the screen is on "All outlets"). Both call
   `POST /api/cashier/vouchers/apply`, body `{ code, billNo, outlet }`.
   The voucher is used **in full**, whatever the bill is, and the use is recorded as a
-  normal `BenefitTransaction` on that bill (`voucherId` set, owner's wallet, its own OTP),
+  normal `BenefitTransaction` on that bill (`voucherId` set, owner's wallet, in the bill's group so it shares the bill's OTP),
   so it appears as one more line on the card and the card's amount goes up by the
   voucher's value (the cashier collects the rest of the bill outside the system).
   **Nothing is spent until the cashier presses Accept.** Applying only reserves the
-  voucher (`status` `pending`): the owner's balance, `held` and voucher list look exactly
-  as before (the app shows it as still Active, and it is left out of their History) and
-  they can't revoke it. **Accept** makes it `used` and moves its amount from `held` to
+  voucher (`status` `pending`): the owner's balance and `held` look exactly as before (and it is
+  left out of their History), but their Vouchers tab shows it as **In progress** - with the outlet
+  and bill - within about a second, and they can't revoke it (`GET /api/me/benefits/vouchers`
+  reports `status: "pending"` + `bill` only while the cashier's line is still open; a voucher
+  left pending on a card nobody answered for 24 hours reads as active again). **Accept** makes it `used` and moves its amount from `held` to
   `used`; **Reject** sets it back to active, with no money to undo. The first of two tills
   to submit a code wins (the `active -> pending` flip; the second gets `voucher_in_use`);
   a pending voucher whose card nobody answered for 24 hours (the board's cap) is released to the
@@ -345,11 +417,60 @@ share, copy, revoke.
   `voucher_used`, `voucher_revoked`, `voucher_expired`, `voucher_not_valid` (the owner is
   deactivated or their wallet ended), `voucher_in_use` (409). Once accepted, the owner's
   History and Recent transactions show the line as "Voucher redeemed" (ticket icon, no OTP).
-- **Not built yet:** the reconcile treatment of vouchers (the ledger amount can
-  differ from the voucher's, the difference being lost) and an admin view.
+- **Reconcile:** a voucher line is on the bill and shares its OTP, so its full value is part of what the
+  Discount Report's amount is compared with. **Not built yet:** an admin view of vouchers.
 
 Source: `backend/src/lib/voucher.ts`, the voucher routes in `backend/src/routes/me.ts`,
 `mobile/app/(tabs)/vouchers.tsx`.
+
+### Discount vouchers (2026-12-16)
+
+A second kind of voucher: **percent% off one bill, up to an amount** ("20% off, up to ₹500"), on the app's
+**Discounts** tab (`mobile/app/(tabs)/discounts.tsx`, the same screen as Vouchers with `kind="discount"`).
+It is a `Voucher` with `percent` set (null = a fixed voucher); `amount` is the ceiling.
+
+- **Creating.** The employee types the percent (whole number, 1-100) and sets "Up to" with a slider in ₹50
+  steps (`DISCOUNT_STEP`, `backend/src/lib/discount.ts`). `POST /api/me/benefits/vouchers` with
+  `{ amount, percent, note? }`; the whole ceiling is held, in the same atomic UPDATE as a voucher.
+- **At the till.** "Discount voucher" in the top bar, or "Apply discount" on a bill's card, asks for the bill
+  number, the **bill total (tax included)** and the code. `GET /api/cashier/vouchers/:code/discount?billAmount=`
+  previews the discount; `POST /api/cashier/vouchers/apply-discount` `{ code, billNo, billAmount, outlet }`
+  adds a line of `round(billAmount x percent / 100)`, capped at the ceiling, on the bill (shares its OTP;
+  `BenefitTransaction.billAmount` keeps the total typed). The cashier enters that figure in Digitory as a
+  **flat** discount, not as a percent, so reconcile matches. Refused: `is_discount_voucher` (a discount code in
+  "Apply voucher"), `not_discount_voucher` (a fixed code here), `discount_too_small` (under ₹1),
+  `bill_has_discount` (one per bill), `over_bill_amount` (the bill's lines plus this would exceed the total).
+- **Accept / Reject.** Nothing is spent until Accept, which releases the **whole ceiling** from `held` and
+  adds only the discount to `used`, so the rest comes back to the owner. Reject sets it active again.
+  Revoke, expiry, admin "Revoke balance" / "Undo revoke" work as for vouchers (they act on the ceiling).
+- **Tests.** `cd backend && npm test` runs `backend/test/*.test.ts` against a scratch Postgres on
+  `localhost:5440` only (`test/db.ts` refuses any other database; `backend/.env` points at production).
+  The files run one after another (`--test-concurrency=1`): they share the test server on port 4199.
+
+## Support tickets (2026-12-16)
+
+BRD BR-33. Employees raise tickets inside Treat; HR and department tickets (top-ups, BR-32) are meant for Zoho
+Desk and are not built yet.
+
+- **App:** the 5th tab is **Help** (`mobile/app/(tabs)/help.tsx`); History left the bar but still opens from
+  Home's "History" / "See all". "Raise a ticket" (`app/new-ticket.tsx`) asks for a type, a subject (80 chars)
+  and the details (2000 chars). Types: **HR & Benefits Query** (goes to HR) and **Technical Issue** (goes to the
+  tech person). `app/ticket.tsx` shows the conversation, refreshes every 5 s while open, and has a reply box
+  until the ticket is resolved.
+- **Status:** Open (waiting for the team) -> Answered (the team replied) -> Resolved (the team closed it). An
+  employee reply sets Open again; a team reply sets Answered, even on a resolved ticket. An employee can't
+  reply to a resolved ticket: they raise a new one.
+- **Admin dashboard, Tickets page:** the count next to "Tickets" is the Open tickets. Filter Open / Answered /
+  Resolved / All, click a row for the conversation, then Send reply, Mark resolved, or Send to the other team
+  (the employee picked the wrong type; it becomes Open again so it shows in that team's Open list). Replies show to the employee as "HR team" / "Tech support", never a name.
+- **Who sees what:** HR (`ADMIN_EMAIL`) sees HR & Benefits Queries. The tech person is `TECH_EMAIL` in the
+  server `.env`: they sign in on the same `/admin` page with Google (no password, every time) and see only the
+  Tickets page and only Technical Issues. If `TECH_EMAIL` is empty, or the same as `ADMIN_EMAIL`, HR sees both types. Their token is its own
+  kind (`signTechToken` in `lib/jwt.ts`) and opens nothing but `/api/admin/tickets*`.
+- **Activity log:** HR's reply / resolve / send-to-other-team, and the tech person's sign-in. The tech person's
+  ticket actions are not logged.
+- **No alerts yet:** nobody is emailed or messaged when a ticket arrives or is answered.
+- Code: `backend/src/routes/tickets.ts`, tables `SupportTicket` and `TicketMessage`, tests `backend/test/tickets.test.ts`.
 
 ## Cashier screen
 
@@ -379,8 +500,8 @@ that outlet appear, on both tabs below.
 - **Live payments** - a board of **bills** that always fills the screen: 2x2
   for up to 4 bills, then 3x2 (5-6), 3x3 (7-9) and 4x3 (10-12), so nothing
   scrolls until there are more than 12. One bill number at one outlet is one card, however
-  many employees paid it, each payer listed with their own OTP (a long list
-  scrolls inside the card). A card **stays until someone presses Accept** (or every payer
+  many employees paid it: the bill's ONE OTP is shown once on the card and each payer is listed
+  with their share (a voucher line is on the bill too and shares its OTP; a long list scrolls inside the card). A card **stays until someone presses Accept** (or every payer
   is rejected): there is no timeout. "Accept" (after a confirmation) clears it on every cashier screen (and it
   comes back if someone else then pays that bill). The only limit is a safety cap,
   `OPEN_BILL_MAX_AGE_MS` (24 hours, in `backend/src/lib/voucher.ts`): bills nobody answered for a day, and
@@ -413,7 +534,7 @@ accepted; it just doesn't beep again for payments older than two minutes.
 **Apply voucher.** Each card has Reject / Apply voucher / Accept, and the top bar has a
 Voucher button. Apply voucher opens a box for the 6-digit code (the top-bar one also asks
 for the bill number); on success the card immediately shows the new amount and a
-"Voucher · <owner>" line with its OTP (typed into Digitory like any payer's). See
+"Voucher · <owner>" line; the voucher joins the bill's OTP (it creates the bill's OTP if it is the first on that bill, so a payment made afterwards gets the same code). See
 "Vouchers" below for the rules.
 
 Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
@@ -428,7 +549,9 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | GET | `/api/me` | employee | Own profile |
 | GET | `/api/me/benefits/current` | employee | Current month allowance/used/held/remaining (`remaining` = redeemable: allowance - used - held) |
 | GET | `/api/me/benefits/transactions` | employee | Paginated transaction history |
+| GET | `/api/me/benefits/transactions/in-progress` | employee | The employee's own payments the cashier hasn't accepted or rejected yet (last 24 h, vouchers excluded) - Home's "Payment in progress" bar |
 | POST | `/api/me/benefits/transactions` | employee | Self-record a benefit spend (balance-enforced) |
+| GET | `/api/me/benefits/transactions/:id/status` | employee | `status`, `accepted`, plus `bill` (everyone paying the same bill: `payers` and `total`) - polled while "Payment in progress" is shown |
 | GET | `/api/me/benefits/vouchers` | employee | The employee's own vouchers, newest first, with state active / used / revoked / expired |
 | POST | `/api/me/benefits/vouchers` | employee | Set `amount` (a multiple of ₹500, up to the redeemable balance) aside as a voucher with a 6-digit code (`409 insufficient_balance` otherwise) |
 | POST | `/api/me/benefits/vouchers/:id/revoke` | employee | Revoke an unused voucher from this month; the amount returns to redeemable (`409 voucher_not_active` / `voucher_expired`) |
@@ -436,11 +559,13 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | GET | `/api/admin/overview` | admin | Aggregate stats across all employees |
 | GET | `/api/admin/employees` | admin | Every active employee's current balance (allowance already prorated for someone leaving this month) |
 | POST | `/api/admin/employees/:employeeCode/revoke-balance` | admin | Take back any employee's remaining balance for this month and sign them out of the app on every device; Google sign-in is then refused like an unknown email for the rest of the month (stamps `BenefitPeriod.revokedAt`; listed under "Revoked Balance This Month" on the Employees tab, served with joiners/leavers by `GET /api/admin/employees/roster-changes`) |
-| POST | `/api/admin/employees/:employeeCode/undo-revoke` | admin | "Undo revoke" on the Revoked Balance table: this month's allowance goes back to `BenefitPeriod.allowanceBeforeRevoke` (saved by the revoke; older revokes fall back to the role's allowance, never below used), `revokedAt` is cleared and Google sign-in works again. 409 `not_revoked` otherwise |
+| POST | `/api/admin/employees/:employeeCode/undo-revoke` | admin | "Undo revoke" on the Revoked Balance table: this month's allowance goes back to `BenefitPeriod.allowanceBeforeRevoke` (saved by the revoke; older revokes fall back to the role's allowance, never below used), `revokedAt` is cleared and Google sign-in works again. The vouchers the revoke cancelled (stamped with the revoke's own `revokedAt`) go back to active and their amounts back into `held`; ones the employee cancelled themselves stay cancelled. 409 `not_revoked` otherwise |
 | GET | `/api/admin/transactions` | admin | Every benefit transaction, paginated |
 | GET | `/api/admin/reconciliation-codes` | admin | Every OTP generated, paginated |
-| POST | `/api/me/benefits/reconciliation-code` | employee | Generate the 6-digit OTP for a recorded payment |
-| POST | `/api/admin/reconcile` | admin | Upload a Digitory ledger export, match by bill number, square off amounts |
+| POST | `/api/me/benefits/reconciliation-code` | employee | The 6-digit OTP for a recorded payment: a payment on a bill returns the bill's shared code (the same one everyone paying that bill gets); one without a bill gets its own |
+| POST | `/api/admin/reconcile` | admin | Digitory Discount Report orders (`{ from, to, outlet, orders: [{ orderNo, date, time, cashier, discountName, discountAmount, discountReason, comment }] }`): matched by the Treat OTP in the comment; answers `matched`, `needsLook`, `noOtp`, `missing` and a `summary` |
+| GET | `/api/admin/employees/export` | admin | `?category=all\|joiners\|leavers\|revoked` (default all): the chosen list in the import's column shape |
+| GET | `/api/admin/events` | admin | The activity log as plain sentences: `{ events: [{ at, what, ok, problem }] }`; `?search=` filters the words, `?days=` the age |
 | POST | `/api/cashier/login` | - | Cashier screen login (shared password) |
 | GET | `/api/cashier/outlets` | cashier | The outlets a till can be set to |
 | GET | `/api/cashier/payments` | cashier | Bills not yet accepted (no `since`: all of them, up to 24 hours back; with `since`: the ones that changed), one entry per bill with all its payers - the live board (`outlet`, `since`, `limit`) |

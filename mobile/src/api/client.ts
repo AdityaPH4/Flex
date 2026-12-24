@@ -2,9 +2,13 @@ import {
   ApiError,
   type CurrentBalance,
   type EmployeeProfile,
+  type Bill,
   type ReconciliationCodeResponse,
   type Transaction,
   type Voucher,
+  type Ticket,
+  type TicketCategory,
+  type TicketDetail,
 } from "./types";
 
 // Set EXPO_PUBLIC_API_URL in mobile/.env (see .env.example). Expo inlines
@@ -79,16 +83,33 @@ export const api = {
       { method: "POST", body: params }
     ),
 
+  // Payments the cashier hasn't accepted or rejected yet (Home's "Payment in progress" bar).
+  inProgressTransactions: () => request<{ transactions: Transaction[] }>("/api/me/benefits/transactions/in-progress"),
+
+  // `bill`: everyone paying this bill and its total (null once answered, or for a payment without a bill number).
   transactionStatus: (id: string) =>
-    request<{ id: string; status: string; accepted?: boolean }>(`/api/me/benefits/transactions/${encodeURIComponent(id)}/status`),
+    request<{ id: string; status: string; accepted?: boolean; bill?: Bill | null }>(
+      `/api/me/benefits/transactions/${encodeURIComponent(id)}/status`
+    ),
 
   vouchers: () => request<{ vouchers: Voucher[] }>("/api/me/benefits/vouchers"),
 
-  createVoucher: (amount: number) =>
-    request<{ voucher: Voucher }>("/api/me/benefits/vouchers", { method: "POST", body: { amount } }),
+  // With `percent` it is a discount voucher: percent% off one bill, up to `amount`.
+  createVoucher: (amount: number, note?: string, percent?: number) =>
+    request<{ voucher: Voucher }>("/api/me/benefits/vouchers", { method: "POST", body: { amount, note, percent } }),
 
   revokeVoucher: (id: string) =>
     request<{ voucher: Voucher }>(`/api/me/benefits/vouchers/${encodeURIComponent(id)}/revoke`, { method: "POST" }),
+
+  tickets: () => request<{ tickets: Ticket[] }>("/api/me/tickets"),
+
+  ticket: (id: string) => request<{ ticket: TicketDetail }>(`/api/me/tickets/${encodeURIComponent(id)}`),
+
+  raiseTicket: (params: { category: TicketCategory; subject: string; message: string }) =>
+    request<{ ticket: Ticket }>("/api/me/tickets", { method: "POST", body: params }),
+
+  replyToTicket: (id: string, message: string) =>
+    request<{ ok: true }>(`/api/me/tickets/${encodeURIComponent(id)}/messages`, { method: "POST", body: { message } }),
 
   createReconciliationCode: (params: { transactionId: string }) =>
     request<ReconciliationCodeResponse>("/api/me/benefits/reconciliation-code", {
