@@ -514,11 +514,34 @@
 
   const BILL_DIGITS = 8; // same rule as the employee app and the server
 
+  // A discount voucher never shares a bill with another voucher (fixed vouchers stack). The server refuses it
+  // on Apply; a bill already on the board says so the moment it is picked, before anything is typed.
+  const voucherClash = (bill, discount) => {
+    const lines = bill ? bill.payments : [];
+    if (lines.some((p) => p.voucher && p.percent != null)) return "bill_has_discount";
+    if (discount && lines.some((p) => p.voucher)) return "bill_has_voucher";
+    return null;
+  };
+
   // b = the bill's card (just the code is asked), or null from the top bar (the bill number too).
   // discount = a discount voucher (percent% off, up to a ceiling): the bill total is asked too, and the
   // discount Treat works out from it is shown before Apply.
   function askVoucher(b, discount = false) {
     $("reject-title").textContent = discount ? "Apply a discount voucher" : "Apply a voucher";
+    const clash = voucherClash(b, discount);
+    if (clash) {
+      $("reject-text").textContent = "Bill " + b.billNo + ".";
+      $("reject-extra").textContent = "";
+      const ok = el("button", "btn primary", "OK");
+      ok.type = "button";
+      ok.addEventListener("click", closeReject);
+      $("reject-actions").replaceChildren(ok);
+      $("reject-error").textContent = VOUCHER_ERRORS[clash];
+      $("reject-error").classList.remove("hidden");
+      rejectDialog().classList.remove("hidden");
+      ok.focus();
+      return;
+    }
     $("reject-text").textContent = discount
       ? b
         ? "Bill " + b.billNo + ". Type the bill total and the discount voucher's 6-digit code. Treat works out the discount."
@@ -559,6 +582,18 @@
     const filled = () =>
       code.value.length === 6 && (bill ? bill.value.length === BILL_DIGITS : true) && (total ? BILL_AMOUNT.test(total.value) && Number(total.value) > 0 : true);
     const ready = () => {
+      // From the top bar: once the bill number is complete, that bill may already be on the board.
+      const clash = bill && bill.value.length === BILL_DIGITS && voucherClash(state.payments.get((state.outlet || "") + "|" + bill.value), discount);
+      if (clash) {
+        go.disabled = true;
+        if (preview) {
+          preview.replaceChildren();
+          asked = ""; // so the preview comes back if the bill number is changed
+        }
+        $("reject-error").textContent = VOUCHER_ERRORS[clash];
+        $("reject-error").classList.remove("hidden");
+        return;
+      }
       go.disabled = !filled();
       if (discount) showDiscount();
     };
