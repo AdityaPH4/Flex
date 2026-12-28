@@ -27,7 +27,19 @@ const KEYS = {
   sessionToken: "toit.sessionToken",
   deviceId: "toit.deviceId",
   identityCache: "toit.identityCache",
+  hideBalance: "toit.hideBalance",
 };
+
+// --- hide balance (the eye on Home) ---------------------------------------
+// Remembered so the numbers stay hidden when the app is opened again.
+
+export async function loadHideBalance(): Promise<boolean> {
+  return (await store.getItemAsync(KEYS.hideBalance)) === "1";
+}
+
+export async function saveHideBalance(hide: boolean) {
+  await store.setItemAsync(KEYS.hideBalance, hide ? "1" : "0");
+}
 
 export interface CachedIdentity {
   employeeId: string;

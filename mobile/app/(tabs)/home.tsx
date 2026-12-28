@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Pressable, AppState } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ReceiptText, History as HistoryIcon, Wallet, TrendingDown, LogOut, CalendarClock } from "lucide-react-native";
+import { ReceiptText, History as HistoryIcon, Wallet, TrendingDown, LogOut, CalendarClock, Eye, EyeOff } from "lucide-react-native";
 import { useAuth } from "@/auth/AuthContext";
+import { loadHideBalance, saveHideBalance } from "@/auth/secureCache";
 import { useIsOnline } from "@/api/useIsOnline";
 import { api, ApiError } from "@/api/client";
 import type { CurrentBalance, Transaction } from "@/api/types";
@@ -41,6 +42,27 @@ export default function HomeScreen() {
   // load) should look like "working, just taking a moment", never like a
   // blank, broken screen.
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+
+  // The eye on the balance boxes hides the amounts when others can see the screen; remembered on this phone.
+  const [hideBalance, setHideBalance] = useState(false);
+  useEffect(() => {
+    loadHideBalance().then(setHideBalance).catch(() => {});
+  }, []);
+  const toggleHideBalance = () => {
+    setHideBalance(!hideBalance);
+    saveHideBalance(!hideBalance).catch(() => {}); // storage unavailable: it still hides, just isn't remembered
+  };
+  const money = (n: number) => (hideBalance ? "₹••••" : formatMoney(n));
+  const eye = (color: string) => (
+    <Pressable
+      onPress={toggleHideBalance}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={hideBalance ? "Show balance" : "Hide balance"}
+    >
+      {hideBalance ? <EyeOff size={16} color={color} /> : <Eye size={16} color={color} />}
+    </Pressable>
+  );
 
   const load = useCallback(async () => {
     try {
@@ -181,13 +203,16 @@ export default function HomeScreen() {
         ) : (
           <>
           <Card tone="gold" style={styles.heroCard}>
-            <Text style={styles.heroLabel}>Remaining this month</Text>
+            <View style={styles.heroTop}>
+              <Text style={styles.heroLabel}>Remaining this month</Text>
+              {eye(colors.goldText)}
+            </View>
             <Text style={styles.heroNumber}>
-              {balance ? formatMoney(balance.remaining) : "—"}
+              {balance ? money(balance.remaining) : "—"}
             </Text>
             {!!balance?.held && (
               <Text style={styles.heroHeld} onPress={() => router.push("/(tabs)/vouchers")}>
-                + {formatMoney(balance.held)} held in vouchers
+                + {money(balance.held)} held in vouchers
               </Text>
             )}
           </Card>
@@ -196,9 +221,10 @@ export default function HomeScreen() {
             <Card tone="sage" style={styles.statCard}>
               <View style={styles.statIconRow}>
                 <Wallet size={18} color={colors.sageText} />
+                {eye(colors.sageText)}
               </View>
               <Text style={styles.statValue}>
-                {balance ? formatMoney(balance.allowance) : "—"}
+                {balance ? money(balance.allowance) : "—"}
               </Text>
               <Text style={styles.statLabel}>Monthly allowance</Text>
             </Card>
@@ -313,12 +339,13 @@ const styles = StyleSheet.create({
   },
   signOutButtonPressed: { opacity: 0.7 },
   heroCard: { gap: spacing.sm },
+  heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   heroLabel: { ...t.label, color: colors.goldText, textTransform: "uppercase" },
   heroNumber: { ...t.heroNumber, color: colors.goldText },
   heroHeld: { ...t.caption, color: colors.goldText },
   statsRow: { flexDirection: "row", gap: spacing.md },
   statCard: { flex: 1, gap: spacing.xs },
-  statIconRow: { marginBottom: spacing.xs },
+  statIconRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: spacing.xs },
   statValue: { ...t.h2, color: colors.textPrimary },
   statLabel: { ...t.caption, color: colors.textMuted },
   quickActionsRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
