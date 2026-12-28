@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { View, Text, StyleSheet, Platform } from "react-native";
+import { View, Text, StyleSheet, Platform, TextInput, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "@/auth/AuthContext";
-import { ApiError } from "@/api/client";
+import { api, ApiError } from "@/api/client";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { InstallAppBanner } from "@/components/InstallAppBanner";
-import { colors, spacing, type as t, fontFamily } from "@/theme/tokens";
+import { colors, radii, spacing, type as t, fontFamily } from "@/theme/tokens";
 
 // The native Google Sign-In package has no real web implementation (see
 // AuthContext.tsx) - on web, sign-in instead goes through Google's own
@@ -36,11 +36,70 @@ function loadGoogleIdentityScript(): Promise<void> {
   });
 }
 
+// Phone sign-in errors from the backend (routes/auth.ts), in the words the employee sees.
+const PHONE_ERRORS: Record<string, string> = {
+  invalid_phone: "Enter your 10-digit mobile number.",
+  invalid_body: "Enter the 6-digit code from WhatsApp.",
+  phone_not_registered: "This number isn't registered with Treat. Please ask HR.",
+  phone_shared: "This number is on more than one employee's record. Please use Google, or ask HR.",
+  too_many_codes: "Too many codes asked for. Wait a few minutes and try again.",
+  whatsapp_failed: "Couldn't send the code. Try again, or use Google.",
+  wrong_code: "That code isn't right. Check the WhatsApp message and try again.",
+  code_expired: "That code no longer works. Tap Resend code for a new one.",
+};
+const RESEND_SECONDS = 30;
+
 export default function LoginScreen() {
   const router = useRouter();
-  const { signInWithGoogle, signInWithGoogleIdToken } = useAuth();
+  const { signInWithGoogle, signInWithGoogleIdToken, signInWithPhoneCode } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"google" | "phone" | "code">("google");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [resendIn, setResendIn] = useState(0);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+
+  const showMode = (next: typeof mode) => {
+    setError(null);
+    setMode(next);
+  };
+
+  const phoneError = (err: unknown) =>
+    setError((err instanceof ApiError && PHONE_ERRORS[err.code]) || "Couldn't sign in. Check your connection and try again.");
+
+  const sendCode = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      await api.phoneRequestCode(phone);
+      setCode("");
+      setResendIn(RESEND_SECONDS);
+      setMode("code");
+    } catch (err) {
+      phoneError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const signInWithCode = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      await signInWithPhoneCode(phone, code);
+      router.replace("/(tabs)/home");
+    } catch (err) {
+      phoneError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
   const webButtonRef = useRef<View>(null);
 
   const handleSignInError = (err: unknown) => {
@@ -131,10 +190,18 @@ export default function LoginScreen() {
 
         <Text style={styles.brandName}>TREAT</Text>
         <Text style={styles.brandTagline}>Employee Spending Allowances app</Text>
-        <Text style={styles.subtitle}>Sign in using your registered company Google account</Text>
+        <Text style={styles.subtitle}>
+          {mode === "google"
+            ? "Sign in using your registered company Google account"
+            : mode === "phone"
+              ? "Sign in with the mobile number on your HR record. We'll send a code on WhatsApp."
+              : `Enter the 6-digit code we sent on WhatsApp to the number ending ${phone.replace(/\D/g, "").slice(-4)}.`}
+        </Text>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
+        {/* Hidden, never unmounted, while the phone steps show: see the web button note below. */}
+        <View style={mode === "google" ? styles.googleBlock : styles.hidden}>
         {Platform.OS === "web" ? (
           <View style={styles.webButtonWrap}>
             {/* Always mounted, never swapped out for <PrimaryButton> - the
@@ -154,6 +221,58 @@ export default function LoginScreen() {
           </View>
         ) : (
           <PrimaryButton label="Sign in with Google" onPress={onSignIn} loading={loading} />
+        )}
+          <PrimaryButton label="Sign in with phone number" variant="secondary" onPress={() => showMode("phone")} />
+        </View>
+
+        {mode === "phone" && (
+          <>
+            <TextInput
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="10-digit mobile number"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="phone-pad"
+              autoComplete="tel"
+              textContentType="telephoneNumber"
+              maxLength={16}
+              style={styles.input}
+              accessibilityLabel="Mobile number"
+              onSubmitEditing={sendCode}
+            />
+            <PrimaryButton label="Send code on WhatsApp" onPress={sendCode} loading={loading} disabled={!phone.trim()} />
+            <Pressable onPress={() => showMode("google")} accessibilityRole="button" style={styles.link}>
+              <Text style={styles.linkText}>Use Google instead</Text>
+            </Pressable>
+          </>
+        )}
+
+        {mode === "code" && (
+          <>
+            <TextInput
+              value={code}
+              onChangeText={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))}
+              placeholder="6-digit code"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="number-pad"
+              autoComplete="one-time-code"
+              textContentType="oneTimeCode"
+              maxLength={6}
+              style={[styles.input, styles.codeInput]}
+              accessibilityLabel="Code from WhatsApp"
+              onSubmitEditing={() => code.length === 6 && signInWithCode()}
+            />
+            <PrimaryButton label="Sign in" onPress={signInWithCode} loading={loading} disabled={code.length !== 6} />
+            <PrimaryButton
+              label={resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"}
+              variant="secondary"
+              onPress={sendCode}
+              disabled={resendIn > 0 || loading}
+            />
+            <Pressable onPress={() => showMode("phone")} accessibilityRole="button" style={styles.link}>
+              <Text style={styles.linkText}>Use a different number</Text>
+            </Pressable>
+          </>
         )}
       </View>
     </SafeAreaView>
@@ -209,4 +328,19 @@ const styles = StyleSheet.create({
     ...t.caption,
     color: colors.danger,
   },
+  googleBlock: { gap: spacing.lg },
+  hidden: { display: "none" },
+  input: {
+    ...t.body,
+    color: colors.textPrimary,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.surfaceBorder,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  codeInput: { fontSize: 24, letterSpacing: 8, textAlign: "center" },
+  link: { alignSelf: "center", padding: spacing.sm },
+  linkText: { ...t.body, color: colors.goldText },
 });

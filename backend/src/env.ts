@@ -34,6 +34,14 @@ export const env = {
   // Empty inbox = no email for that kind of ticket; empty SMTP_HOST = no email at all.
   ticketInbox: { TECHNICAL: (process.env.TICKET_EMAIL_TECH ?? "").trim(), HR_BENEFITS: (process.env.TICKET_EMAIL_HR ?? "").trim() },
   ticketCc: (process.env.TICKET_EMAIL_CC ?? "").trim(), // copied on every ticket email; comma-separated, empty = none
+  // Phone sign-in codes are sent from this WhatsApp Business number with this approved template (lib/whatsapp.ts).
+  whatsapp: {
+    apiUrl: process.env.WHATSAPP_API_URL || "https://graph.facebook.com/v21.0",
+    phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID ?? "",
+    token: process.env.WHATSAPP_ACCESS_TOKEN ?? "",
+    templateName: process.env.WHATSAPP_TEMPLATE_NAME ?? "",
+    templateLanguage: process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en",
+  },
   smtp: {
     host: process.env.SMTP_HOST ?? "",
     port: Number(process.env.SMTP_PORT || 465),

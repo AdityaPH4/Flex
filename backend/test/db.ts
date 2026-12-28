@@ -1,6 +1,7 @@
 // Test harness: a real server and a scratch database. Import this FIRST in a test file.
 // backend/.env points at production RDS, so this refuses any database but the scratch one on port 5440.
 import { spawn, type ChildProcess } from "node:child_process";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 
@@ -10,6 +11,33 @@ if (!process.env.DATABASE_URL.includes("localhost:5440")) throw new Error("tests
 Object.assign(process.env, { JWT_SECRET: "test", GOOGLE_CLIENT_ID: "test", CASHIER_PASSWORD: "test", PORT: "4199", ADMIN_EMAIL: "hr@test.local", TECH_EMAIL: "tech@test.local" });
 // Ticket emails go to the fake mail server below, never through the real mailbox in backend/.env.
 Object.assign(process.env, { SMTP_HOST: "localhost", SMTP_PORT: "4198", SMTP_USER: "tickets@test.local", SMTP_PASS: "test", TICKET_EMAIL_TECH: "tech-inbox@test.local", TICKET_EMAIL_HR: "hr-inbox@test.local", TICKET_EMAIL_CC: "cc@test.local" });
+// Phone sign-in codes go to the fake WhatsApp API below, never to Meta.
+Object.assign(process.env, { WHATSAPP_API_URL: "http://localhost:4197", WHATSAPP_PHONE_NUMBER_ID: "test-number", WHATSAPP_ACCESS_TOKEN: "test", WHATSAPP_TEMPLATE_NAME: "treat", WHATSAPP_TEMPLATE_LANGUAGE: "en" });
+
+/** A fake WhatsApp Cloud API on the test server's WHATSAPP_API_URL: keeps every message body; `failing` answers 500. */
+export function whatsappSink() {
+  const sink = {
+    messages: [] as any[],
+    failing: false,
+    /** The 6-digit code in the last message sent to this number ("91" + 10 digits). */
+    lastCode(to: string) {
+      const m = sink.messages.filter((x) => x.to === to).at(-1);
+      return m?.template?.components?.[0]?.parameters?.[0]?.text as string | undefined;
+    },
+    start: () => new Promise<void>((resolve) => server.listen(4197, resolve)),
+    stop: () => void server.close(),
+  };
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (sink.failing) return void res.writeHead(500).end('{"error":{"message":"test failure"}}');
+      sink.messages.push({ path: req.url, auth: req.headers.authorization, ...JSON.parse(body) });
+      res.writeHead(200, { "Content-Type": "application/json" }).end('{"messages":[{"id":"wamid.test"}]}');
+    });
+  });
+  return sink;
+}
 
 /** A fake mail server on the test server's SMTP_PORT: keeps every email it is sent (recipients + raw text). */
 export function mailSink() {

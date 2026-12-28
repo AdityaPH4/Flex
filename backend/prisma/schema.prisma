@@ -74,9 +74,25 @@ model Employee {
   vouchers            Voucher[]
   reconciliationCodes ReconciliationCode[]
   tickets             SupportTicket[]
+  phoneLoginCodes     PhoneLoginCode[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// Phone sign-in: one row per code sent on WhatsApp (routes/auth.ts). Only the code's hash is kept.
+model PhoneLoginCode {
+  id         String    @id @default(uuid())
+  employeeId String
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  phone      String // the 10-digit number the code went to
+  codeHash   String
+  attempts   Int       @default(0) // wrong tries; 5 use the code up
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
 }
 
 // A logged-in device/session. Sessions are bound to a device id so a stolen JWT

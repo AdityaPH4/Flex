@@ -33,6 +33,8 @@ interface AuthState {
   // The web login screen gets its ID token from Google's Identity Services
   // JS SDK directly, then hands it here to finish the same way native does.
   signInWithGoogleIdToken: (idToken: string) => Promise<void>;
+  // Phone sign-in: the 6-digit code the employee got on WhatsApp (login.tsx asks for it first).
+  signInWithPhoneCode: (phone: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -81,13 +83,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })();
   }, []);
 
-  // Shared by both sign-in paths below - native gets its ID token from the
-  // native Google SDK, web gets it from Google's own Identity Services JS
-  // SDK (see login.tsx) - but everything from here on (session, profile,
-  // offline identity cache) is identical either way.
-  const completeSignIn = useCallback(async (idToken: string) => {
-    const deviceId = await getOrCreateDeviceId();
-    const { token } = await api.googleSignIn({ idToken, deviceId });
+  // Shared by every sign-in path (Google native, Google web, phone code): once the backend has given a session
+  // token, everything from here on (session, profile, offline identity cache) is identical.
+  const finishSignIn = useCallback(async (token: string) => {
     await saveSessionToken(token);
     setAuthToken(token);
 
@@ -108,6 +106,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     setIsAuthenticated(true);
   }, []);
+
+  // Native gets its ID token from the native Google SDK, web from Google's own Identity Services JS SDK (login.tsx).
+  const completeSignIn = useCallback(async (idToken: string) => {
+    const deviceId = await getOrCreateDeviceId();
+    const { token } = await api.googleSignIn({ idToken, deviceId });
+    await finishSignIn(token);
+  }, [finishSignIn]);
+
+  const signInWithPhoneCode = useCallback(async (phone: string, code: string) => {
+    const deviceId = await getOrCreateDeviceId();
+    const { token } = await api.phoneSignIn({ phone, code, deviceId });
+    await finishSignIn(token);
+  }, [finishSignIn]);
 
   const signInWithGoogle = useCallback(async () => {
     await GoogleSignin.hasPlayServices();
@@ -168,6 +179,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         cachedIdentity,
         signInWithGoogle,
         signInWithGoogleIdToken: completeSignIn,
+        signInWithPhoneCode,
         logout,
         refreshProfile,
       }}

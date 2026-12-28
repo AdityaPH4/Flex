@@ -57,6 +57,19 @@ export const api = {
       body: params,
     }),
 
+  // Phone sign-in: a 6-digit code on WhatsApp, then the code back for a session.
+  phoneRequestCode: (phone: string) =>
+    request<{ ok: true; resendAfterSeconds: number; expiresInMinutes: number }>("/auth/phone/request", {
+      method: "POST",
+      body: { phone },
+    }),
+
+  phoneSignIn: (params: { phone: string; code: string; deviceId: string; deviceName?: string }) =>
+    request<{ token: string; sessionExpiresInDays: number }>("/auth/phone/verify", {
+      method: "POST",
+      body: params,
+    }),
+
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
 
   me: () => request<EmployeeProfile>("/api/me"),

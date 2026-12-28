@@ -447,6 +447,21 @@ It is a `Voucher` with `percent` set (null = a fixed voucher); `amount` is the c
   `localhost:5440` only (`test/db.ts` refuses any other database; `backend/.env` points at production).
   The files run one after another (`--test-concurrency=1`): they share the test server on port 4199.
 
+## Phone sign-in with a WhatsApp code (2026-12-28)
+
+Design: `docs/superpowers/specs/2026-12-28-phone-sign-in-design.md`. The login screen offers Google (unchanged) or
+"Sign in with phone number": the employee enters their 10-digit mobile, TOIT sends the `WHATSAPP_TEMPLATE_NAME`
+template with the 6-digit code as `{{1}}`, they type it in and get the same session as a Google sign-in.
+
+- **Who:** active employees whose roster `phone` matches on the last 10 digits (`phone10` in `lib/otp.ts`); unknown,
+  switched off or balance revoked -> `phone_not_registered`; a number on two employees -> `phone_shared`.
+- **Codes** (`PhoneLoginCode`, hash only): 10 minutes, single use, 5 wrong tries, only the newest counts. One request
+  per 30 s and 3 per 15 minutes per number (`too_many_codes`); a send WhatsApp refuses is deleted (`whatsapp_failed`).
+- **Routes:** `POST /auth/phone/request {phone}`, `POST /auth/phone/verify {phone, code, deviceId}`.
+- **Tests** point `WHATSAPP_API_URL` at a fake API (`whatsappSink` in `test/db.ts`).
+- The template must be APPROVED on the paid account that owns `WHATSAPP_PHONE_NUMBER_ID`. "treat" is a Marketing
+  template; Authentication templates are blocked for the account for now (Meta error 2388185).
+
 ## Support tickets (2026-12-16)
 
 BRD BR-33. Employees raise tickets inside Treat; HR and department tickets (top-ups, BR-32) are meant for Zoho
