@@ -229,18 +229,19 @@ export default function LoginScreen() {
           <>
             <TextInput
               value={phone}
-              onChangeText={setPhone}
+              // Digits only, at most 10; a +91 or 0 that autofill or paste puts in front is dropped.
+              onChangeText={(v) => setPhone(v.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "").slice(0, 10))}
               placeholder="10-digit mobile number"
               placeholderTextColor={colors.textMuted}
-              keyboardType="phone-pad"
+              keyboardType="number-pad"
               autoComplete="tel"
               textContentType="telephoneNumber"
-              maxLength={16}
+              maxLength={16} // room for an autofilled "+91 98765 43210" before it is cut to 10 digits
               style={styles.input}
               accessibilityLabel="Mobile number"
-              onSubmitEditing={sendCode}
+              onSubmitEditing={() => phone.length === 10 && sendCode()}
             />
-            <PrimaryButton label="Send code on WhatsApp" onPress={sendCode} loading={loading} disabled={!phone.trim()} />
+            <PrimaryButton label="Send code on WhatsApp" onPress={sendCode} loading={loading} disabled={phone.length !== 10} />
             <Pressable onPress={() => showMode("google")} accessibilityRole="button" style={styles.link}>
               <Text style={styles.linkText}>Use Google instead</Text>
             </Pressable>
