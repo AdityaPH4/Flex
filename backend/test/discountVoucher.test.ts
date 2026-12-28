@@ -105,6 +105,58 @@ test("only one discount voucher per bill; the refused one stays usable", async (
   assert.equal(await statusOf(b.token, vb.id), "active");
 });
 
+const applyFixed = (cashier: string, code: string, billNo = BILL) =>
+  api("/api/cashier/vouchers/apply", { token: cashier, body: { code, billNo, outlet: OUTLET } });
+
+test("a discount voucher is refused on a bill that already has a fixed voucher; it stays usable", async () => {
+  const a = await makeEmployee("2011", 3000);
+  const b = await makeEmployee("2012", 3000);
+  const fixed = (await create(a.token, { amount: 500 })).body.voucher;
+  const disc = await discountVoucher(b.token, 10, 200);
+  const cashier = await cashierToken();
+  assert.equal((await applyFixed(cashier, fixed.code)).status, 200);
+  const r = await applyDiscount(cashier, disc.code, 2000);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "bill_has_voucher");
+  assert.equal(await statusOf(b.token, disc.id), "active");
+});
+
+test("a fixed voucher is refused on a bill that has a discount voucher, until that line is rejected", async () => {
+  const a = await makeEmployee("2013", 3000);
+  const b = await makeEmployee("2014", 3000);
+  const disc = await discountVoucher(a.token, 10, 200);
+  const fixed = (await create(b.token, { amount: 500 })).body.voucher;
+  const cashier = await cashierToken();
+  const d = await applyDiscount(cashier, disc.code, 2000);
+  assert.equal(d.status, 200);
+  const r = await applyFixed(cashier, fixed.code);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "bill_has_discount");
+  assert.equal(await statusOf(b.token, fixed.id), "active");
+
+  assert.equal((await api(`/api/cashier/payments/${d.body.payment.id}/reject`, { token: cashier, body: {} })).status, 200);
+  assert.equal((await applyFixed(cashier, fixed.code)).status, 200);
+});
+
+test("several fixed vouchers can still go on one bill", async () => {
+  const a = await makeEmployee("2015", 3000);
+  const b = await makeEmployee("2016", 3000);
+  const cashier = await cashierToken();
+  for (const { token } of [a, b]) {
+    const fixed = (await create(token, { amount: 500 })).body.voucher;
+    assert.equal((await applyFixed(cashier, fixed.code)).status, 200);
+  }
+});
+
+test("an employee's own payment on the bill doesn't block a discount voucher (only other vouchers do)", async () => {
+  const payer = await makeEmployee("2017", 3000);
+  const owner = await makeEmployee("2018", 3000);
+  const pay = await api("/api/me/benefits/transactions", { token: payer.token, body: { amount: 500, outletName: OUTLET, billNo: BILL, idempotencyKey: "pay-2017-0001" } });
+  assert.equal(pay.status, 201);
+  const v = await discountVoucher(owner.token, 10, 200);
+  assert.equal((await applyDiscount(await cashierToken(), v.code, 2000)).status, 200);
+});
+
 test("refused if the bill's lines would add up to more than the bill amount", async () => {
   const payer = await makeEmployee("2006", 3000);
   const owner = await makeEmployee("2007", 3000);

@@ -505,7 +505,8 @@
     is_discount_voucher: "This is a discount voucher. Use Discount voucher.",
     not_discount_voucher: "This is a fixed voucher. Use Apply voucher.",
     discount_too_small: "The discount comes to less than ₹1.",
-    bill_has_discount: "This bill already has a discount voucher.",
+    bill_has_discount: "This bill already has a discount voucher. It can't be used with any other voucher.",
+    bill_has_voucher: "This bill already has a voucher. A discount voucher can't be used with other vouchers.",
     over_bill_amount: "This would be more than the bill amount.",
   };
   // A bill total as typed: rupees with up to 2 decimals.

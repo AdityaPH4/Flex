@@ -91,7 +91,8 @@ export type RedeemError =
   | "is_discount_voucher" // a discount voucher typed into "Apply voucher" (it needs the bill amount)
   | "not_discount_voucher" // a fixed voucher typed into "Discount voucher"
   | "discount_too_small" // the bill is so small the discount comes to under Rs 1
-  | "bill_has_discount" // only one discount voucher per bill
+  | "bill_has_discount" // the bill has a discount voucher: no other voucher of either kind can join it
+  | "bill_has_voucher" // a discount voucher on a bill that already has a voucher
   | "over_bill_amount"; // the bill's lines plus this discount would come to more than the bill
 export type RedeemResult = { txnId: string } | { error: RedeemError };
 
@@ -183,14 +184,17 @@ export async function redeemVoucher(
       // groupForPayment also locks the bill, so the two checks below can't race another till on the same bill.
       const grp = await groupForPayment(tx, { outletName: bill.outletName, billNo: bill.billNo });
 
-      if (isDiscount && grp) {
+      // Fixed vouchers stack on a bill; a discount voucher never shares a bill with any other voucher.
+      // (An employee's own payment is not a voucher: it can share a bill with either.)
+      if (grp) {
         const lines = await tx.benefitTransaction.findMany({
           where: { groupId: grp.group.id, status: "confirmed" },
-          select: { amount: true, voucher: { select: { percent: true } } },
+          select: { amount: true, voucherId: true, voucher: { select: { percent: true } } },
         });
         if (lines.some((l) => l.voucher?.percent != null)) throw new Refused("bill_has_discount");
+        if (isDiscount && lines.some((l) => l.voucherId)) throw new Refused("bill_has_voucher");
         const onBill = lines.reduce((sum, l) => sum + Number(l.amount), 0);
-        if (onBill + amount > bill.billAmount! + 1e-9) throw new Refused("over_bill_amount");
+        if (isDiscount && onBill + amount > bill.billAmount! + 1e-9) throw new Refused("over_bill_amount");
       }
 
       // No balance moves here (held stays held until Accept), so no balance check is needed either.

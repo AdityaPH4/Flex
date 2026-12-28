@@ -415,7 +415,8 @@ share, copy, revoke.
   next till and its dead line voided. Admin "Revoke balance" also revokes a pending
   voucher and voids its unaccepted line. Errors: `voucher_not_found` (404),
   `voucher_used`, `voucher_revoked`, `voucher_expired`, `voucher_not_valid` (the owner is
-  deactivated or their wallet ended), `voucher_in_use` (409). Once accepted, the owner's
+  deactivated or their wallet ended), `voucher_in_use`, `bill_has_discount` (409: the bill has a discount
+  voucher, which never shares a bill with another voucher; fixed vouchers can stack). Once accepted, the owner's
   History and Recent transactions show the line as "Voucher redeemed" (ticket icon, no OTP).
 - **Reconcile:** a voucher line is on the bill and shares its OTP, so its full value is part of what the
   Discount Report's amount is compared with. **Not built yet:** an admin view of vouchers.
@@ -439,7 +440,9 @@ It is a `Voucher` with `percent` set (null = a fixed voucher); `amount` is the c
   `BenefitTransaction.billAmount` keeps the total typed). The cashier enters that figure in Digitory as a
   **flat** discount, not as a percent, so reconcile matches. Refused: `is_discount_voucher` (a discount code in
   "Apply voucher"), `not_discount_voucher` (a fixed code here), `discount_too_small` (under ₹1),
-  `bill_has_discount` (one per bill), `over_bill_amount` (the bill's lines plus this would exceed the total).
+  `bill_has_discount` (the bill already has one), `bill_has_voucher` (the bill already has a fixed voucher: a
+  discount voucher never shares a bill with another voucher, while fixed vouchers can stack; an employee's own
+  payment on the bill is fine), `over_bill_amount` (the bill's lines plus this would exceed the total).
 - **Accept / Reject.** Nothing is spent until Accept, which releases the **whole ceiling** from `held` and
   adds only the discount to `used`, so the rest comes back to the owner. Reject sets it active again.
   Revoke, expiry, admin "Revoke balance" / "Undo revoke" work as for vouchers (they act on the ceiling).

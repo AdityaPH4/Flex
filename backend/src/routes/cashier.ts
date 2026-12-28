@@ -307,7 +307,8 @@ cashierRouter.post("/vouchers/apply", requireCashier, async (req, res) => {
 
 // Discount vouchers (percent% off one bill, up to a ceiling): the cashier types the bill number, the
 // bill total and the code; the discount is worked out here (lib/discount.ts). It joins the bill like a
-// voucher and, like one, is only spent on Accept. One per bill, and never more than the bill.
+// voucher and, like one, is only spent on Accept. Never on a bill with another voucher of either kind, and never
+// more than the bill.
 const billAmountSchema = z.coerce.number().positive().multipleOf(0.01).max(1_000_000);
 const voucherErrorStatus = (e: string) => (e === "voucher_not_found" ? 404 : 409);
 
@@ -324,7 +325,7 @@ const applyDiscountSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/),
   billNo: z.string().trim().regex(/^\d{8}$/),
   billAmount: billAmountSchema,
-  outlet: z.string().trim().min(1).max(120), // needed: one discount per bill is checked on the outlet's bill
+  outlet: z.string().trim().min(1).max(120), // needed: the bill's other vouchers are checked on the outlet's bill
 });
 
 cashierRouter.post("/vouchers/apply-discount", requireCashier, async (req, res) => {
