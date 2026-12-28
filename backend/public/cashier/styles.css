@@ -574,6 +574,7 @@ body.on-main { min-height: 0; overflow: hidden; }
 #reject-extra input { width: 100%; box-sizing: border-box; text-align: center; font-family: var(--display); font-weight: 700; font-size: 32px; letter-spacing: 0.25em; }
 #reject-extra input.bill { font-size: 22px; letter-spacing: 0.12em; margin-bottom: 10px; }
 #reject-extra input::placeholder { letter-spacing: 0.25em; color: #8A7F72; opacity: 1; } /* was near-invisible (--line); opacity:1 because Firefox fades placeholders */
+#reject-extra input.words::placeholder { font-family: var(--body); font-size: 20px; font-weight: 600; letter-spacing: normal; } /* "Total Bill Amount" at the code's 32px spacing would be cut off */
 .dialog-actions .btn.danger { background: var(--danger); color: #fff; box-shadow: none; font-size: 17px; }
 
 /* Apply a discount voucher: the discount Treat worked out, shown before Apply. */

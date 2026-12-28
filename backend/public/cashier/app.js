@@ -534,11 +534,12 @@
       input.setAttribute("aria-label", label);
       return input;
     };
-    const code = digits("000000", "Voucher code");
+    const code = digits(discount ? "Discount code" : "000000", "Voucher code");
     const bill = b ? null : digits(BILL_DIGITS + "-digit bill number", "Bill number");
     if (bill) bill.className = "bill";
-    const total = discount ? digits("Bill total, e.g. 1240.00", "Bill total") : null;
+    const total = discount ? digits("Total Bill Amount", "Bill total") : null;
     if (total) total.inputMode = "decimal";
+    if (discount) [code, total].forEach((input) => input.classList.add("words")); // word hints: styles.css shrinks them to fit
     const preview = discount ? el("p", "discount-preview") : null;
     $("reject-extra").replaceChildren(...[bill, total, code, preview].filter(Boolean));
 
