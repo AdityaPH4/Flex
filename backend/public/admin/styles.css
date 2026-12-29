@@ -470,11 +470,8 @@ tbody tr:not(:last-child) td { border-bottom: 1px solid var(--card-border); }
   .card .value { font-size: 22px; }
 }
 
-/* Laptop screens: a little tighter so the wide Employees table still fits. */
+/* Laptop screens: inputs inside tables a little smaller. */
 @media (max-width: 1600px) {
-  th, td { padding: 10px 5px; }
-  table { font-size: 12.5px; }
-  thead th { font-size: 10.5px; letter-spacing: 0.3px; }
   .lwd-input { font-size: 12.5px; padding: 6px 6px; }
 }
 
@@ -606,3 +603,265 @@ td.log-result .hint { display: block; margin-top: 4px; }
 .field-label { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
 /* The tech person sees only the Tickets page. */
 .tech-mode .nav-item[data-page]:not([data-page="tickets"]) { display: none; }
+
+/* ================= Cards, tables and chips: the "HR directory" look (2026-12-29) =================
+   Modelled on Rippling, Gusto and Shopify Polaris. Every panel is a white card holding its toolbar and a table
+   flush with its edges; people get an initials avatar, numbers are right-aligned, status is a chip. These rules
+   sit last so they win over the base table rules above (which keep the nowrap and the sideways scroll box). */
+
+/* ---------- cards ---------- */
+.main-content .panel {
+  --edge: 22px;   /* card side padding = first/last cell padding, so the table lines up with the toolbar */
+  --cell-x: 14px; /* cell side padding */
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(36, 31, 26, 0.04), 0 8px 24px rgba(36, 31, 26, 0.05);
+  padding: 20px var(--edge);
+  margin-bottom: 24px;
+  overflow: clip; /* rounds the flush table's corners; clip (not hidden) keeps the sticky header working */
+}
+.main-content .panel:has(> .table-wrap) { padding-bottom: 0; }
+.panel-title { font-size: 16px; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+.panel .hint { font-size: 13px; color: var(--text-secondary); margin-bottom: 14px; }
+
+.panel > .table-wrap {
+  margin: 2px calc(-1 * var(--edge)) 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--card);
+  border-top: 1px solid var(--card-border);
+}
+.panel > .empty-state {
+  margin: 0 calc(-1 * var(--edge));
+  padding: 26px var(--edge) 28px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+
+/* Count next to a card title ("New joiners 3") and next to a search ("24 employees"). */
+.count-badge {
+  min-width: 22px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: #F1ECE4;
+  color: var(--text-secondary);
+  font-family: var(--body);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+.table-count { font-size: 13px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; }
+
+/* ---------- toolbar: search, filters ---------- */
+.panel .search-row, .panel .toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.panel .search-input {
+  height: 40px;
+  max-width: 340px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid rgba(36, 31, 26, 0.14);
+  border-radius: 10px;
+  background-color: var(--bg-elevated);
+  box-shadow: none;
+  font-size: 14px;
+}
+.panel input.search-input {
+  padding-left: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23746B60' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='M21 21l-6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 13px 50%;
+}
+.panel select.search-input { width: auto; padding-right: 10px; }
+.panel > .search-input { margin-bottom: 16px; }
+.panel .search-input:focus { background-color: #fff; border-color: var(--gold); box-shadow: 0 0 0 3px rgba(212, 162, 76, 0.18); }
+.panel .toolbar .subtab-row { margin-bottom: 0; }
+
+.subtab-row { background: #F6F1E9; box-shadow: none; border-radius: 12px; padding: 4px; }
+.subtab { color: var(--text-secondary); padding: 7px 16px; }
+.subtab.active { background: var(--card); color: var(--gold-text); box-shadow: 0 1px 3px rgba(36, 31, 26, 0.12); }
+.recon-tabs .tab-count { background: rgba(36, 31, 26, 0.07); }
+
+/* ---------- table ---------- */
+table {
+  border-collapse: separate; /* borders stay on the cells, so the sticky first column keeps them */
+  border-spacing: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+th, td { padding: 12px var(--cell-x, 14px); vertical-align: middle; }
+.panel > .table-wrap th:first-child, .panel > .table-wrap td:first-child { padding-left: var(--edge); }
+.panel > .table-wrap th:last-child, .panel > .table-wrap td:last-child { padding-right: var(--edge); }
+/* Laptops: a little tighter sideways so the Employees table fits a 1280px screen without scrolling. */
+@media (max-width: 1366px) { .main-content .panel { --edge: 16px; --cell-x: 10px; } }
+
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #F6F1E9;
+  color: #5F564B;
+  font-family: var(--body);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-transform: none;
+  letter-spacing: 0;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid rgba(36, 31, 26, 0.10);
+}
+
+tbody td { background: var(--card); height: 56px; padding-top: 10px; padding-bottom: 10px; }
+tbody tr:not(:last-child) td { border-bottom: 1px solid rgba(36, 31, 26, 0.06); }
+tbody tr:nth-child(even) td { background: #FCFAF6; }
+tbody tr:hover td, #tickets-body tr:hover td { background: #F8F1E5; }
+
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.strong { font-weight: 600; }
+.soft { color: var(--text-secondary); }
+td.code { font-variant-numeric: tabular-nums; letter-spacing: 0.03em; }
+
+/* Two-line cells: main line over a secondary line. Long single words are cut with "…" (full text on hover). */
+.stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.stack .main, .stack .sub { display: block; max-width: 230px; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.stack .sub { font-size: 13px; color: var(--text-secondary); }
+.stack.strong .main { font-weight: 600; }
+.stack .sub.reason { white-space: normal; max-width: 280px; line-height: 1.35; margin-top: 2px; }
+td.num .stack { align-items: flex-end; }
+.wrap-text { white-space: normal; min-width: 140px; max-width: 220px; line-height: 1.4; }
+td.log-result { white-space: normal; min-width: 0; }
+
+/* Person: initials avatar + name + wallet */
+.person { display: flex; align-items: center; gap: 10px; }
+.person .stack .main { font-weight: 600; max-width: 180px; }
+.avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.av-0 { background: #F4E4C4; color: #7A5524; }
+.av-1 { background: #F6DCCB; color: #8A4B2A; }
+.av-2 { background: #E2EAD8; color: #4E6B43; }
+.av-3 { background: #EFDAD3; color: #8B4A3C; }
+.av-4 { background: #EDE5D2; color: #6B5A33; }
+.av-5 { background: #F2DFE1; color: #864656; }
+.av-6 { background: #E7E2D9; color: #5A5248; }
+.av-7 { background: #DDE8E3; color: #3F6559; }
+
+/* ---------- chips ---------- */
+.pill {
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  background: #F1ECE4;
+  color: #5F564B;
+}
+.pill::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.pill-success { background: var(--success-soft); color: var(--success); }
+.pill-warning { background: var(--warning-soft); color: var(--warning); }
+.pill-danger { background: var(--danger-soft); color: var(--danger); }
+.pill-active { background: transparent; color: var(--text-primary); font-weight: 500; padding-left: 0; }
+.pill-active::before { background: var(--success); }
+
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #F3EEE6;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* "This month": remaining money with a slim used/allowance bar under it */
+.remain { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.meter { display: block; width: 72px; height: 4px; border-radius: 2px; background: #EFE7DA; overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--gold); }
+.meter.hot i { background: #CF6F5C; }
+
+/* ---------- grouped header (Employees, Import results) ---------- */
+thead .group-row th {
+  color: var(--text-primary);
+  padding-top: 10px;
+  padding-bottom: 7px;
+  border-bottom: 0;
+}
+thead .group-row th::after { /* a thin bracket under each group's label */
+  content: "";
+  position: absolute;
+  left: var(--cell-x);
+  right: var(--cell-x);
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: #E3D5BE;
+}
+thead .group-row th.g-first::after { left: var(--edge); right: 0; border-radius: 2px 0 0 2px; }
+thead .group-row th.g-cont::after { left: 0; border-radius: 0 2px 2px 0; }
+thead .group-row th:empty:not(.g-cont)::after { display: none; }
+thead .group-row + tr th { padding-top: 9px; }
+
+/* First column stays put when a wide table scrolls sideways; soft edge shadow once scrolled (set in app.js). */
+.sticky-col { position: sticky; left: 0; z-index: 1; }
+thead th.sticky-col { z-index: 3; }
+.table-wrap.is-scrolled .sticky-col::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  right: -12px;
+  width: 12px;
+  pointer-events: none;
+  background: linear-gradient(to right, rgba(36, 31, 26, 0.10), rgba(36, 31, 26, 0));
+}
+
+/* Two header rows: the second sticks under the first (group row is 33px tall). */
+.grouped thead tr + tr th { top: 33px; }
+/* A table that fits (.fits, measured in app.js) has no scroll box, so its header sticks under the 64px top bar. */
+@media (min-width: 861px) {
+  .table-wrap.fits { overflow: visible; }
+  .table-wrap.fits thead th { top: 64px; }
+  .table-wrap.fits .grouped thead tr + tr th { top: 97px; }
+}
+
+/* ---------- Employees page: Joiners / Left / Revoked as three side-by-side cards ---------- */
+#page-employees { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 20px; align-items: start; }
+#page-employees > .page-header, #page-employees > .panel:first-of-type { grid-column: 1 / -1; }
+#page-employees > .roster-card { grid-row: span 4; display: grid; grid-template-rows: subgrid; row-gap: 0; align-self: stretch; }
+.roster-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.roster-list tbody td { height: 58px; padding-top: 10px; padding-bottom: 10px; }
+.roster-card > .table-wrap { align-self: start; }
+
+/* ---------- buttons inside tables: small ---------- */
+td.actions { width: 1%; text-align: right; }
+td.actions .secondary-button, td.actions .danger-button {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+#revoke-body tr.revoked-row td { opacity: 1; color: var(--text-secondary); }
+#revoke-body tr.revoked-row .avatar { opacity: 0.6; }
+
+/* ---------- page-specific widths and wrapping ---------- */
+#page-revoke .panel { max-width: 940px; }
+#events-search { max-width: 420px; }
+#page-events .panel { max-width: 1120px; }
+#events-body td.what { white-space: normal; width: 100%; min-width: 320px; }
+#events-body td.when { width: 1%; }
+#events-body td.log-result { min-width: 220px; }
+#tickets-body td.subject { font-weight: 600; white-space: normal; min-width: 220px; }

@@ -92,15 +92,15 @@
         <div class="panel">
           <div class="search-row">
             <input type="text" id="employees-search" class="search-input" placeholder="Search by name or wallet number" autocomplete="off" />
+            <span id="employees-count" class="table-count"></span>
           </div>
           <div class="table-wrap">
-            <table>
+            <table class="grouped">
               <thead>
-                <tr>
-                  <th>Name</th><th>Wallet</th><th title="Last working day">LWD</th><th>Email</th><th>Phone</th><th>Role</th><th>Outlet</th>
-                  <th>Allowance</th><th>Limit</th><th>OTP</th><th>Valid From</th><th>Valid To</th>
-                  <th>Grade</th><th>DOJ</th><th>Used</th><th>Remaining</th>
-                </tr>
+                <tr class="group-row"><th class="sticky-col g-first">Employee</th><th class="g-cont"></th><th>Contact</th>
+                  <th colspan="2">Role</th><th colspan="2">Wallet setup</th><th colspan="3">This month</th></tr>
+                <tr><th class="sticky-col">Name</th><th>Status</th><th>Email · phone</th><th>Role · outlet</th><th>Joined · grade</th>
+                  <th class="num">Limit · OTP</th><th>Valid</th><th class="num">Allowance</th><th class="num">Used</th><th class="num">Remaining</th></tr>
               </thead>
               <tbody id="employees-body"></tbody>
             </table>
@@ -108,36 +108,36 @@
           <p id="employees-empty" class="empty-state hidden">No active employees yet.</p>
         </div>
 
-        <div class="panel">
+        <div class="panel roster-card">
           <h2 class="panel-title">New Joiners This Month</h2>
           <p class="hint">Wallet numbers seen for the first time in a Register Master-Wallet upload this month - updates after every import.</p>
           <div class="table-wrap">
-            <table>
-              <thead><tr><th>Wallet #</th><th>Name</th></tr></thead>
+            <table class="roster-list">
+              <thead><tr><th>Employee</th></tr></thead>
               <tbody id="joiners-body"></tbody>
             </table>
           </div>
           <p id="joiners-empty" class="empty-state hidden">No new joiners so far this month.</p>
         </div>
 
-        <div class="panel">
+        <div class="panel roster-card">
           <h2 class="panel-title">Left This Month</h2>
           <p class="hint">Previously active employees missing from the most recent upload - deactivated automatically (they can no longer sign in).</p>
           <div class="table-wrap">
-            <table>
-              <thead><tr><th>Wallet #</th><th>Name</th></tr></thead>
+            <table class="roster-list">
+              <thead><tr><th>Employee</th></tr></thead>
               <tbody id="leavers-body"></tbody>
             </table>
           </div>
           <p id="leavers-empty" class="empty-state hidden">Nobody has left so far this month.</p>
         </div>
 
-        <div class="panel">
+        <div class="panel roster-card">
           <h2 class="panel-title">Revoked Balance This Month</h2>
           <p class="hint">Employees whose remaining balance was revoked this month (they are signed out and can't sign in until the balance is unrevoked).</p>
           <div class="table-wrap">
-            <table>
-              <thead><tr><th>Wallet #</th><th>Name</th><th>Revoked on</th><th></th></tr></thead>
+            <table class="roster-list">
+              <thead><tr><th>Employee</th><th>Action</th></tr></thead>
               <tbody id="revoked-body"></tbody>
             </table>
           </div>
@@ -153,7 +153,7 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Name</th><th>Wallet</th><th title="Last working day">LWD</th><th>Used</th><th>Remaining</th><th></th></tr>
+                <tr><th>Employee</th><th>Last working day</th><th class="num">Used</th><th class="num">Remaining</th><th></th></tr>
               </thead>
               <tbody id="revoke-body"></tbody>
             </table>
@@ -206,13 +206,13 @@
           </div>
 
           <div class="table-wrap">
-            <table>
-              <thead><tr>
-                <th>Wallet #</th><th>Name</th><th>Email</th><th>Phone</th><th>Ref No</th>
-                <th>Cost Center</th><th>Amount</th><th>Limit</th><th>OTP</th>
-                <th>Valid From</th><th>Valid To</th><th>Grade</th><th>DOJ</th><th>LWD</th>
-                <th>Status</th><th>Error</th>
-              </tr></thead>
+            <table class="grouped">
+              <thead>
+                <tr class="group-row"><th class="sticky-col g-first">Employee</th><th class="g-cont"></th><th>Contact</th>
+                  <th colspan="3">Role</th><th colspan="2">Wallet setup</th><th>This month</th></tr>
+                <tr><th class="sticky-col">Name</th><th>Result</th><th>Email · phone</th><th>Role · cost center</th><th>Joined · grade</th><th>Last day</th>
+                  <th class="num">Limit · OTP</th><th>Valid</th><th class="num">Allowance</th></tr>
+              </thead>
               <tbody id="import-body"></tbody>
             </table>
           </div>
@@ -299,6 +299,7 @@
               <option value="7">Last 7 days</option>
               <option value="20" selected>Last 20 days</option>
             </select>
+            <span id="events-count" class="table-count"></span>
           </div>
           <div class="table-wrap">
             <table>
@@ -316,15 +317,18 @@
           <p id="tickets-subtitle" class="subtitle">Questions employees raised from the Help tab of the app. Your reply appears in their app, signed by the team, not by you. Mark a ticket resolved when it is done.</p>
         </header>
         <div id="tickets-list-panel" class="panel">
-          <div id="tickets-filter" class="subtab-row">
-            <button type="button" class="subtab active" data-status="open">Open</button>
-            <button type="button" class="subtab" data-status="answered">Answered</button>
-            <button type="button" class="subtab" data-status="resolved">Resolved</button>
-            <button type="button" class="subtab" data-status="all">All</button>
+          <div class="toolbar">
+            <div id="tickets-filter" class="subtab-row">
+              <button type="button" class="subtab active" data-status="open">Open</button>
+              <button type="button" class="subtab" data-status="answered">Answered</button>
+              <button type="button" class="subtab" data-status="resolved">Resolved</button>
+              <button type="button" class="subtab" data-status="all">All</button>
+            </div>
+            <span id="tickets-total" class="table-count"></span>
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>#</th><th>Employee</th><th>Type</th><th>Subject</th><th>Status</th><th>Last update</th></tr></thead>
+              <thead><tr><th class="num">#</th><th>Employee</th><th>Subject</th><th>Type</th><th>Status</th><th>Last update</th></tr></thead>
               <tbody id="tickets-body"></tbody>
             </table>
           </div>

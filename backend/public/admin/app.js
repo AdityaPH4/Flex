@@ -7,8 +7,18 @@ function clearToken() { localStorage.removeItem(TOKEN_KEY); localStorage.removeI
 const ROLE_KEY = "toit_admin_role";
 const isTech = () => localStorage.getItem(ROLE_KEY) === "tech";
 
-function money(n) { return `₹${Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
-function dateOnly(iso) { return iso ? String(iso).slice(0, 10) : "—"; }
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// Display only: "₹5,000" (no .00 for whole rupees), "₹1,234.50" otherwise.
+function money(n) {
+  const v = Number(n);
+  return `₹${v.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
+}
+// Display only: "2026-12-01..." -> "01 Dec 2026".
+function dateOnly(iso) {
+  if (!iso) return "—";
+  const [y, m, d] = String(iso).slice(0, 10).split("-");
+  return MONTHS[m - 1] && d ? `${d} ${MONTHS[m - 1]} ${y}` : String(iso);
+}
 
 async function api(path, options = {}) {
   const res = await fetch(`/api/admin${path}`, {
@@ -44,6 +54,48 @@ function escapeHtml(str) {
   div.textContent = str ?? "";
   return div.innerHTML;
 }
+
+// ---------------- Table cells (look only) ----------------
+const xlDate = (s) => (s ? String(s).replace(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/, "$1 $2 $3") : "—"); // Excel "01-Dec-2026"
+const istDay = (iso) => dateOnly(new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+const istClock = (iso) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true });
+const attr = (s) => escapeHtml(s).replace(/"/g, "&quot;"); // escapeHtml leaves quotes alone
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Two lines: main text over a secondary line (both plain text, full text on hover when cut short).
+const stack = (main, sub, cls = "") =>
+  `<div class="stack ${cls}"><span class="main" title="${attr(main)}">${escapeHtml(main)}</span><span class="sub" title="${attr(sub)}">${escapeHtml(sub)}</span></div>`;
+
+// Initials avatar (soft warm tint picked from the name) + name + "#2104" (+ extra, already-escaped html) under it.
+function person(name, code, extraHtml = "") {
+  const n = String(name ?? "—");
+  const words = n.trim().split(/\s+/).filter(Boolean);
+  const ini = ((words[0]?.[0] ?? "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+  let h = 0;
+  for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const sub = [code ? `#${escapeHtml(code)}` : "", extraHtml].filter(Boolean).join(" · ");
+  return `<div class="person"><span class="avatar av-${h % 8}" aria-hidden="true">${escapeHtml(ini)}</span>` +
+    `<div class="stack"><span class="main" title="${attr(n)}">${escapeHtml(n)}</span>${sub ? `<span class="sub">${sub}</span>` : ""}</div></div>`;
+}
+
+const chipWithReason = (cls, label, reason) =>
+  `<div class="stack"><span class="pill ${cls}">${escapeHtml(label)}</span>${reason ? `<span class="sub reason">${escapeHtml(reason)}</span>` : ""}</div>`;
+
+// The first column stays put when a wide table scrolls sideways; this adds its soft edge shadow once it has.
+document.addEventListener("scroll", (ev) => {
+  const w = ev.target;
+  if (w.classList?.contains("table-wrap")) w.classList.toggle("is-scrolled", w.scrollLeft > 0);
+}, true);
+
+// A table that fits needs no sideways scroll box, so it gets .fits (overflow visible) and its header can stick
+// under the top bar while the page scrolls. Measured, so a table that doesn't fit scrolls instead of being cut.
+function markFits() {
+  for (const w of document.querySelectorAll(".table-wrap")) {
+    w.classList.remove("fits");
+    if (w.offsetParent) w.classList.toggle("fits", w.scrollWidth <= w.clientWidth);
+  }
+}
+new ResizeObserver(() => requestAnimationFrame(markFits)).observe(document.body); // rows, page switches, window size
 
 const loginScreen = document.getElementById("login-screen");
 const dashboardScreen = document.getElementById("dashboard-screen");
@@ -222,6 +274,7 @@ function openPage(name) {
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("hidden", p.id !== `page-${name}`));
   sidebar.classList.remove("open");
   if (name === "tickets") showTicketList();
+  requestAnimationFrame(markFits);
 }
 
 document.querySelectorAll(".nav-item[data-page]").forEach((btn) => {
@@ -271,10 +324,12 @@ async function loadTickets() {
   showTicketCount(data.openCount);
   document.getElementById("tickets-body").innerHTML = data.tickets
     .map(
-      (t) => `<tr data-id="${escapeHtml(t.id)}"><td>${t.number}</td><td>${escapeHtml(t.employee.name)}<span class="hint"> · ${escapeHtml(t.employee.employeeCode)}</span></td>` +
-        `<td>${TICKET_TYPES[t.category]}</td><td>${escapeHtml(t.subject)}</td><td>${TICKET_STATUS[t.status]}</td><td>${escapeHtml(istTime(t.updatedAt))}</td></tr>`
+      (t) => `<tr data-id="${attr(t.id)}"><td class="num soft">${t.number}</td><td>${person(t.employee.name, t.employee.employeeCode)}</td>` +
+        `<td class="subject">${escapeHtml(t.subject)}</td><td><span class="tag">${escapeHtml(TICKET_TYPES[t.category])}</span></td>` +
+        `<td>${TICKET_STATUS[t.status]}</td><td class="soft">${escapeHtml(istTime(t.updatedAt))}</td></tr>`
     )
     .join("");
+  document.getElementById("tickets-total").textContent = plural(data.tickets.length, "ticket");
   document.getElementById("tickets-empty").classList.toggle("hidden", data.tickets.length > 0);
 }
 
@@ -373,13 +428,8 @@ const eventsBody = document.getElementById("events-body");
 let eventsGen = 0; // a slower, older request must not overwrite a newer one
 
 function eventRow(e) {
-  const when = new Date(e.at).toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
-  });
-  const result = e.ok
-    ? '<span class="pill pill-success">Done</span>'
-    : `<span class="pill pill-warning">Didn't work</span><span class="hint">${escapeHtml(e.problem ?? "")}</span>`;
-  return `<tr><td>${escapeHtml(when)}</td><td>${escapeHtml(e.what)}</td><td class="log-result">${result}</td></tr>`;
+  const result = e.ok ? '<span class="pill pill-success">Done</span>' : chipWithReason("pill-warning", "Didn't work", e.problem);
+  return `<tr><td class="when">${stack(istDay(e.at), istClock(e.at))}</td><td class="what">${escapeHtml(e.what)}</td><td class="log-result">${result}</td></tr>`;
 }
 
 async function loadEvents() {
@@ -390,6 +440,7 @@ async function loadEvents() {
   const data = await api(`/events?${params}`);
   if (gen !== eventsGen) return;
   eventsBody.innerHTML = data.events.map(eventRow).join("");
+  document.getElementById("events-count").textContent = `${data.events.length} ${data.events.length === 1 ? "entry" : "entries"}`;
   document.getElementById("events-empty").classList.toggle("hidden", data.events.length > 0);
 }
 
@@ -461,9 +512,30 @@ async function loadEmployees() {
   if (typeof renderRevoke === "function") renderRevoke();
 }
 
+// Active / Leaving 31 Dec / Revoked (same "revoked" test as the Revoke page).
+function statusCell(e) {
+  const lwd = e.lastWorkingDay ? dateOnly(e.lastWorkingDay).slice(0, 6) : "";
+  if (e.revokedAt && e.remaining === 0) return chipWithReason("pill-danger", "Revoked", lwd && `Last day ${lwd}`);
+  if (lwd) {
+    const gone = String(e.lastWorkingDay).slice(0, 10) < new Date().toISOString().slice(0, 10);
+    return `<span class="pill pill-warning">${gone ? "Left" : "Leaving"} ${lwd}</span>`;
+  }
+  return '<span class="pill pill-active">Active</span>';
+}
+
+// Remaining money with a slim bar under it: how much of the allowance is used.
+function remainingCell(e) {
+  const pct = e.allowance > 0 ? Math.min(100, Math.max(0, Math.round((e.used / e.allowance) * 100))) : 0;
+  return `<div class="remain"><span class="strong">${money(e.remaining)}</span>` +
+    `<span class="meter${pct > 90 ? " hot" : ""}" title="${pct}% of the allowance used"><i style="width:${pct}%"></i></span></div>`;
+}
+
 function renderEmployees(list) {
   const body = document.getElementById("employees-body");
   const empty = document.getElementById("employees-empty");
+  const total = allEmployees.length;
+  document.getElementById("employees-count").textContent =
+    list.length === total ? plural(total, "employee") : `${list.length} of ${plural(total, "employee")}`;
   body.innerHTML = "";
   if (list.length === 0) {
     empty.classList.remove("hidden");
@@ -473,22 +545,16 @@ function renderEmployees(list) {
   for (const e of list) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${escapeHtml(e.name)}</td>
-      <td>${escapeHtml(e.employeeCode)}</td>
-      <td>${dateOnly(e.lastWorkingDay)}</td>
-      <td>${escapeHtml(e.email ?? "—")}</td>
-      <td>${escapeHtml(e.phone || "—")}</td>
-      <td>${escapeHtml(e.roleName)}</td>
-      <td>${escapeHtml(e.homeOutlet ?? "—")}</td>
-      <td>${money(e.allowance)}</td>
-      <td>${e.walletLimit != null ? money(e.walletLimit) : "—"}</td>
-      <td>${e.otpEnabled ? "Yes" : "No"}</td>
-      <td>${dateOnly(e.walletValidFrom)}</td>
-      <td>${dateOnly(e.walletValidTo)}</td>
-      <td>${escapeHtml(e.grade || "—")}</td>
-      <td>${dateOnly(e.dateOfJoining)}</td>
-      <td>${money(e.used)}</td>
-      <td>${money(e.remaining)}</td>
+      <td class="sticky-col">${person(e.name, e.employeeCode)}</td>
+      <td>${statusCell(e)}</td>
+      <td>${stack(e.email ?? "—", e.phone || "No phone")}</td>
+      <td>${stack(e.roleName ?? "—", e.homeOutlet ?? "—")}</td>
+      <td>${stack(dateOnly(e.dateOfJoining), e.grade ? `Grade ${e.grade}` : "No grade")}</td>
+      <td class="num">${stack(e.walletLimit != null ? money(e.walletLimit) : "—", e.otpEnabled ? "OTP on" : "OTP off")}</td>
+      <td>${stack(dateOnly(e.walletValidFrom), dateOnly(e.walletValidTo))}</td>
+      <td class="num">${money(e.allowance)}</td>
+      <td class="num">${money(e.used)}</td>
+      <td class="num">${remainingCell(e)}</td>
     `;
     body.appendChild(tr);
   }
@@ -575,12 +641,11 @@ function renderRevoke() {
   for (const e of matches) {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${escapeHtml(e.name)}</td>
-      <td>${escapeHtml(e.employeeCode)}</td>
-      <td>${e.lastWorkingDay ? dateOnly(e.lastWorkingDay) : "—"}</td>
-      <td>${money(e.used)}</td>
-      <td>${money(e.remaining)}</td>
-      <td></td>
+      <td>${person(e.name, e.employeeCode)}</td>
+      <td>${e.lastWorkingDay ? dateOnly(e.lastWorkingDay) : '<span class="soft">—</span>'}</td>
+      <td class="num">${money(e.used)}</td>
+      <td class="num strong">${money(e.remaining)}</td>
+      <td class="actions"></td>
     `;
     const btn = document.createElement("button");
     btn.type = "button";
@@ -657,7 +722,6 @@ document.getElementById("export-button").addEventListener("click", async () => {
 
 // One Excel cell as the text the import expects: dates as 08-Oct-2026, numbers
 // without a trailing .0, everything trimmed. (The server wants strings.)
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function cellToText(v) {
   if (v instanceof Date) return `${String(v.getDate()).padStart(2, "0")}-${MONTHS[v.getMonth()]}-${v.getFullYear()}`;
   return v == null ? "" : String(v).trim();
@@ -775,27 +839,20 @@ function renderImportResults(data) {
 
   for (const r of data.results) {
     const tr = document.createElement("tr");
-    const statusPill =
+    const result =
       r.status === "error"
-        ? `<span class="pill pill-warning"><i class="ti ti-alert-triangle"></i>Error</span>`
-        : `<span class="pill pill-success"><i class="ti ti-check"></i>${r.status === "created" ? "Created" : "Updated"}</span>`;
+        ? chipWithReason("pill-warning", "Error", r.error)
+        : `<span class="pill pill-success">${r.status === "created" ? "Created" : "Updated"}</span>`;
     tr.innerHTML = `
-      <td>${escapeHtml(r.wallet_no)}</td>
-      <td>${escapeHtml(r.customer_name ?? "—")}</td>
-      <td>${escapeHtml(r.email_id ?? "—")}</td>
-      <td>${escapeHtml(r.phone_number || "—")}</td>
-      <td>${escapeHtml(r.ref_no ?? "—")}</td>
-      <td>${escapeHtml(r["Cost Center"] || "—")}</td>
-      <td>${r.amount != null ? money(r.amount) : "—"}</td>
-      <td>${r.limit != null ? money(r.limit) : "—"}</td>
-      <td>${r.enable_otp == null ? "—" : r.enable_otp ? "Yes" : "No"}</td>
-      <td>${escapeHtml(r.valid_from || "—")}</td>
-      <td>${escapeHtml(r.valid_to || "—")}</td>
-      <td>${escapeHtml(r.Grade || "—")}</td>
-      <td>${escapeHtml(r.DOJ || "—")}</td>
-      <td>${escapeHtml(r.LWD || "—")}</td>
-      <td>${statusPill}</td>
-      <td>${escapeHtml(r.error ?? "—")}</td>
+      <td class="sticky-col">${person(r.customer_name ?? "—", r.wallet_no)}</td>
+      <td class="log-result">${result}</td>
+      <td>${stack(r.email_id ?? "—", r.phone_number || "No phone")}</td>
+      <td>${stack(r.ref_no ?? "—", r["Cost Center"] || "—")}</td>
+      <td>${stack(xlDate(r.DOJ), r.Grade ? `Grade ${r.Grade}` : "No grade")}</td>
+      <td>${r.LWD ? escapeHtml(xlDate(r.LWD)) : '<span class="soft">—</span>'}</td>
+      <td class="num">${stack(r.limit != null ? money(r.limit) : "—", r.enable_otp == null ? "OTP not set" : r.enable_otp ? "OTP on" : "OTP off")}</td>
+      <td>${stack(xlDate(r.valid_from), xlDate(r.valid_to))}</td>
+      <td class="num strong">${r.amount != null ? money(r.amount) : "—"}</td>
     `;
     body.appendChild(tr);
   }
@@ -813,14 +870,23 @@ async function loadRosterChanges() {
   }
 }
 
+// The count in a roster card's title ("New Joiners This Month 3").
+function titleCount(bodyId, n) {
+  const title = document.getElementById(bodyId).closest(".panel").querySelector(".panel-title");
+  const badge = title.querySelector(".count-badge") || title.appendChild(document.createElement("span"));
+  badge.className = "count-badge";
+  badge.textContent = n;
+}
+
 function renderRosterChanges(data) {
   const joinersBody = document.getElementById("joiners-body");
   const joinersEmpty = document.getElementById("joiners-empty");
   joinersBody.innerHTML = "";
   joinersEmpty.classList.toggle("hidden", data.joiners.length > 0);
+  titleCount("joiners-body", data.joiners.length);
   for (const j of data.joiners) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${escapeHtml(j.employeeCode)}</td><td>${escapeHtml(j.name)}</td>`;
+    tr.innerHTML = `<td>${person(j.name, j.employeeCode)}</td>`;
     joinersBody.appendChild(tr);
   }
 
@@ -828,20 +894,23 @@ function renderRosterChanges(data) {
   const leaversEmpty = document.getElementById("leavers-empty");
   leaversBody.innerHTML = "";
   leaversEmpty.classList.toggle("hidden", data.leavers.length > 0);
+  titleCount("leavers-body", data.leavers.length);
   for (const l of data.leavers) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${escapeHtml(l.employeeCode)}</td><td>${escapeHtml(l.name)}</td>`;
+    tr.innerHTML = `<td>${person(l.name, l.employeeCode)}</td>`;
     leaversBody.appendChild(tr);
   }
 
   const revoked = data.revoked || [];
   const revokedBody = document.getElementById("revoked-body");
   document.getElementById("revoked-empty").classList.toggle("hidden", revoked.length > 0);
+  titleCount("revoked-body", revoked.length);
   revokedBody.innerHTML = "";
   for (const r of revoked) {
     const tr = document.createElement("tr");
     const when = new Date(r.revokedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-    tr.innerHTML = `<td>${escapeHtml(r.employeeCode)}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(when)}</td><td></td>`;
+    const day = new Date(r.revokedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    tr.innerHTML = `<td>${person(r.name, r.employeeCode, `<span title="Revoked ${attr(when)}">revoked ${escapeHtml(day)}</span>`)}</td><td class="actions"></td>`;
     const undo = document.createElement("button");
     undo.type = "button";
     undo.className = "secondary-button";
@@ -1042,31 +1111,29 @@ function renderReconcileResults() {
     `Discounts without an OTP: ${money(s.noOtpTotal)}.`;
   totals.classList.remove("hidden");
 
+  const payers = (list) => `<div class="wrap-text">${escapeHtml(payersText(list))}</div>`;
   if (reconcileSubtab === "missing") {
-    head.innerHTML = "<tr><th>Bill No</th><th>Outlet</th><th>OTP</th><th>Treat amount</th><th>Paid in Treat by</th><th>Accepted on</th></tr>";
+    head.innerHTML = '<tr><th>Bill no</th><th>Outlet</th><th>OTP</th><th class="num">Treat amount</th><th>Paid in Treat by</th><th>Accepted on</th></tr>';
     body.innerHTML = data.missing
-      .map((m) => {
-        const when = new Date(m.acceptedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-        return `<tr><td>${escapeHtml(m.billNo ?? "—")}</td><td>${escapeHtml(m.outlet ?? "—")}</td><td>${escapeHtml(m.otp ?? "—")}</td>` +
-          `<td>${money(m.treatAmount)}</td><td class="log-result">${escapeHtml(payersText(m.payers))}</td><td>${escapeHtml(when)}</td></tr>`;
-      })
+      .map((m) =>
+        `<tr><td class="strong">${escapeHtml(m.billNo ?? "—")}</td><td>${escapeHtml(m.outlet ?? "—")}</td><td class="code">${escapeHtml(m.otp ?? "—")}</td>` +
+        `<td class="num strong">${money(m.treatAmount)}</td><td>${payers(m.payers)}</td><td>${stack(istDay(m.acceptedAt), istClock(m.acceptedAt))}</td></tr>`)
       .join("");
   } else {
     head.innerHTML =
-      "<tr><th>Order No</th><th>Date</th><th>Server</th><th>Discount amount</th><th>Discount comment</th><th>OTP</th>" +
-      "<th>Treat bill</th><th>Treat amount</th><th>Paid in Treat by</th><th>Result</th></tr>";
+      '<tr><th>Order</th><th>Server</th><th class="num">Discount</th><th>Discount comment</th><th>OTP</th>' +
+      '<th>Treat bill</th><th class="num">Treat amount</th><th>Paid in Treat by</th><th>Result</th></tr>';
     const rows = reconRows(reconcileSubtab);
     const tabName = RECON_TABS.find((t) => t[0] === reconcileSubtab)[1];
     body.innerHTML = rows
       .map((r) => {
-        const result = reconcileSubtab === "matched"
-          ? '<span class="pill pill-success">Matches</span>'
-          : `<span class="pill pill-warning">${escapeHtml(tabName)}</span><span class="hint">${escapeHtml(r.problem ?? "")}</span>`;
-        return `<tr><td>${escapeHtml(r.orderNo)}</td><td>${escapeHtml([r.date, r.time].filter(Boolean).join(" ") || "—")}</td>` +
-          `<td>${escapeHtml(r.cashier ?? "—")}</td><td>${r.discountAmount != null ? money(r.discountAmount) : "—"}</td>` +
-          `<td>${escapeHtml(r.comment ?? "—")}</td><td>${escapeHtml(r.otp ?? "—")}</td><td>${escapeHtml(r.treatBillNo ?? "—")}</td>` +
-          `<td>${r.treatAmount != null ? money(r.treatAmount) : "—"}</td><td class="log-result">${escapeHtml(payersText(r.payers))}</td>` +
-          `<td class="log-result">${result}</td></tr>`;
+        const result = reconcileSubtab === "matched" ? '<span class="pill pill-success">Matches</span>' : chipWithReason("pill-warning", tabName, r.problem);
+        const when = [r.date && xlDate(r.date), r.time].filter(Boolean).join(", ") || "—";
+        return `<tr><td>${stack(r.orderNo, when, "strong")}</td><td>${escapeHtml(r.cashier ?? "—")}</td>` +
+          `<td class="num strong">${r.discountAmount != null ? money(r.discountAmount) : "—"}</td>` +
+          `<td><div class="wrap-text soft">${escapeHtml(r.comment ?? "—")}</div></td><td class="code">${escapeHtml(r.otp ?? "—")}</td>` +
+          `<td>${escapeHtml(r.treatBillNo ?? "—")}</td><td class="num">${r.treatAmount != null ? money(r.treatAmount) : "—"}</td>` +
+          `<td>${payers(r.payers)}</td><td class="log-result">${result}</td></tr>`;
       })
       .join("");
   }
