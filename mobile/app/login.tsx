@@ -195,7 +195,7 @@ export default function LoginScreen() {
             ? "Sign in using your registered company Google account"
             : mode === "phone"
               ? "Sign in with the mobile number on your HR record. We'll send a code on WhatsApp."
-              : `Enter the 6-digit code we sent on WhatsApp to the number ending ${phone.replace(/\D/g, "").slice(-4)}.`}
+              : "Please check your WhatsApp for the 6-digit code sent to your number. It may take up to a minute to arrive."}
         </Text>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
