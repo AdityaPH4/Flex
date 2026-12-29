@@ -508,13 +508,14 @@ body.on-main { min-height: 0; overflow: hidden; }
   .c-code { grid-area: code; text-align: right; }
 }
 
-/* Phones: still two columns, just tighter. */
+/* Phones: one card per row, the full width of the screen (app.js's --cols is for tablets). */
 @media (max-width: 640px) {
   .topbar { padding: 8px 10px; }
-  .alerts { --gap: 10px; padding: var(--gap) 10px; grid-auto-rows: auto; }
+  .alerts { --gap: 10px; padding: var(--gap) 10px; grid-auto-rows: auto; grid-template-columns: minmax(0, 1fr); }
   .alert { border-radius: 18px; }
   .alert-in { padding: 10px; }
   .alert-head { flex-wrap: wrap; gap: 2px 8px; }
+  .alert:not(.fresh) .badge { display: none; } /* no empty gap before the time once "New" goes */
   .when { margin-left: 0; font-size: 12px; white-space: normal; }
   .amount { font-size: clamp(20px, 6.2vw, 30px); }
   .bill-line strong { font-size: 15px; }
