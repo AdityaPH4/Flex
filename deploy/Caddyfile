@@ -1,0 +1,68 @@
+# The web server on the live machine (/etc/caddy/Caddyfile; Caddy gets the HTTPS certificates itself).
+# Kept here so the setup isn't only on the server. After changing it there:
+#   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
+# Each screen has its own address, so a screen saved to a home screen is its own app and never mixes:
+#   treat.ph4.in          employee app (and the API)
+#   server.treat.ph4.in   server (till) screen only
+#   admin.treat.ph4.in    admin portal only
+# DNS: three A records at GoDaddy (treat, server.treat, admin.treat) -> 15.252.60.46 (an Elastic IP).
+
+treat.ph4.in {
+    @server path /cashier /cashier/*
+    redir @server https://server.treat.ph4.in{uri} 302
+    @admin path /admin /admin/*
+    redir @admin https://admin.treat.ph4.in{uri} 302
+    reverse_proxy localhost:4000
+}
+
+server.treat.ph4.in {
+    handle / {
+        redir * /cashier/ 302
+    }
+    handle /cashier/* {
+        reverse_proxy localhost:4000
+    }
+    handle /api/cashier/* {
+        reverse_proxy localhost:4000
+    }
+    handle {
+        respond "Not found" 404
+    }
+}
+
+admin.treat.ph4.in {
+    handle / {
+        redir * /admin/ 302
+    }
+    handle /admin/* {
+        reverse_proxy localhost:4000
+    }
+    handle /api/admin/* {
+        reverse_proxy localhost:4000
+    }
+    handle {
+        respond "Not found" 404
+    }
+}
+
+# The old nip.io addresses, until everyone has moved (then they redirect to the ph4.in ones).
+15-252-60-46.nip.io {
+    @oldcashier path /cashier /cashier/*
+    redir @oldcashier https://cashier.15-252-60-46.nip.io{uri} 302
+    reverse_proxy localhost:4000
+}
+
+cashier.15-252-60-46.nip.io {
+    handle / {
+        redir * /cashier/ 302
+    }
+    handle /cashier/* {
+        reverse_proxy localhost:4000
+    }
+    handle /api/cashier/* {
+        reverse_proxy localhost:4000
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

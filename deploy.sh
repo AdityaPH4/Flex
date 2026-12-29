@@ -23,7 +23,7 @@ HOST="ubuntu@15.252.60.46"
 SG="sg-05a49c863eb54cd95"
 REGION="ap-south-1"
 APP="/home/ubuntu/app/backend"
-SITE="https://15-252-60-46.nip.io"
+SITE="https://treat.ph4.in" # the server screen and admin portal have their own addresses; curl -L follows $SITE/cashier and $SITE/admin there
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SSH_OPTS=(-i "$KEY" -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15)
 RSYNC_SSH="ssh -i $KEY -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new"
