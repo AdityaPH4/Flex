@@ -926,14 +926,14 @@ let reconcileSubtab = "matched";
 // One tab per outcome, so each kind of problem can be followed up on its own. [key, tab name, what it means / what to do]
 const RECON_TABS = [
   ["matched", "Matched", "The order is for the right bill, the bill was accepted in Treat, and the discount equals what Treat recorded. Nothing to do."],
-  ["amountMismatch", "Amount mismatch", "The discount given in Digitory is not what Treat recorded for the bill. Check the bill and correct the discount in Digitory, or find out why the cashier gave a different amount."],
-  ["wrongBill", "Wrong bill", "The OTP is real but belongs to a different bill number in Treat. The cashier probably typed it against the wrong order."],
+  ["amountMismatch", "Amount mismatch", "The discount given in Digitory is not what Treat recorded for the bill. Check the bill and correct the discount in Digitory, or find out why the server gave a different amount."],
+  ["wrongBill", "Wrong bill", "The OTP is real but belongs to a different bill number in Treat. The server probably typed it against the wrong order."],
   ["twoOutlets", "Bill at two outlets", "This bill number is in Treat at more than one outlet. The OTP points to one of them: check the order in Digitory is from that outlet."],
-  ["notAccepted", "Not accepted in Treat", "Digitory gave the discount, but the cashier never pressed Accept on this bill in Treat."],
+  ["notAccepted", "Not accepted in Treat", "Digitory gave the discount, but the server never pressed Accept on this bill in Treat."],
   ["rejected", "Rejected in Treat", "Every Treat payment on this bill was rejected, yet Digitory still gave a discount."],
   ["duplicateOtp", "OTP used twice", "The same OTP appears on more than one order. One bill's OTP should be used once."],
   ["unknownOtp", "Unknown OTP", "Treat never issued this OTP around that date. Usually a typo in the comment."],
-  ["noOtp", "No OTP", "The comment has no Treat OTP, so this discount can't be traced to Treat. If it was a Treat payment, the cashier left the OTP out."],
+  ["noOtp", "No OTP", "The comment has no Treat OTP, so this discount can't be traced to Treat. If it was a Treat payment, the server left the OTP out."],
   ["missing", "Missing from Digitory", "Treat accepted these bills during the report's dates, but their OTP is on no order in the report."],
 ];
 const reconRows = (key) => [...reconcileData.matched, ...reconcileData.needsLook, ...reconcileData.noOtp].filter((r) => r.category === key);
@@ -1053,7 +1053,7 @@ function renderReconcileResults() {
       .join("");
   } else {
     head.innerHTML =
-      "<tr><th>Order No</th><th>Date</th><th>Cashier</th><th>Discount amount</th><th>Discount comment</th><th>OTP</th>" +
+      "<tr><th>Order No</th><th>Date</th><th>Server</th><th>Discount amount</th><th>Discount comment</th><th>OTP</th>" +
       "<th>Treat bill</th><th>Treat amount</th><th>Paid in Treat by</th><th>Result</th></tr>";
     const rows = reconRows(reconcileSubtab);
     const tabName = RECON_TABS.find((t) => t[0] === reconcileSubtab)[1];

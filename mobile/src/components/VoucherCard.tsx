@@ -21,7 +21,7 @@ function footnote(v: Voucher): string {
   if (v.status === "used" && v.usedAt) return `Used on ${day(v.usedAt)}`;
   if (v.status === "revoked" && v.revokedAt) return `Revoked on ${day(v.revokedAt)}`;
   if (v.status === "expired") return `Expired ${formatDay(v.validTill)}`;
-  if (v.status === "pending") return ["With the cashier", v.bill?.outlet, v.bill?.billNo ? `Bill ${v.bill.billNo}` : null].filter(Boolean).join(" · ");
+  if (v.status === "pending") return ["With the server", v.bill?.outlet, v.bill?.billNo ? `Bill ${v.bill.billNo}` : null].filter(Boolean).join(" · ");
   return `Valid till ${formatDay(v.validTill)}`;
 }
 

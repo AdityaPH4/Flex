@@ -47,7 +47,7 @@ export function PaymentWaiting({
           <ActivityIndicator color={colors.goldText} />
         ) : code ? (
           <>
-            <Text style={styles.codeLabel}>GIVE THIS CODE TO THE CASHIER</Text>
+            <Text style={styles.codeLabel}>GIVE THIS CODE TO YOUR SERVER</Text>
             <View style={styles.codeRow}>
               <Text style={styles.codeValue}>{formatCode(code)}</Text>
               <Pressable onPress={onCopy} hitSlop={10} style={styles.copyButton}>
@@ -94,7 +94,7 @@ export function PaymentWaiting({
 
       <View style={styles.waitingRow}>
         <ActivityIndicator size="small" color={colors.textSecondary} />
-        <Text style={styles.waitingText}>Waiting for the cashier to accept…</Text>
+        <Text style={styles.waitingText}>Waiting for your server to accept…</Text>
       </View>
     </>
   );

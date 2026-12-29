@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#F7F4EF" />
 <meta name="robots" content="noindex, nofollow" />
-<title>TREAT — Cashier</title>
+<title>TREAT — Server</title>
 <link rel="manifest" href="/cashier/manifest.webmanifest" />
-<link rel="apple-touch-icon" href="/cashier/icon-192.png" />
+<link rel="apple-touch-icon" href="/cashier/apple-touch-icon.png" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-title" content="TREAT Cashier" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23D4A24C'/%3E%3Ctext x='32' y='44' font-family='Arial,sans-serif' font-size='38' font-weight='700' text-anchor='middle' fill='%23241F1A'%3ET%3C/text%3E%3C/svg%3E" />
+<meta name="apple-mobile-web-app-title" content="TREAT Server" />
+<link rel="icon" type="image/png" href="/cashier/icon-192.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet" />
@@ -23,8 +23,8 @@
   <main id="login-screen" class="center-screen">
     <div class="card narrow">
       <p class="eyebrow">TREAT</p>
-      <h1>Cashier</h1>
-      <p class="subtitle">Enter the cashier password to see payments as they come in.</p>
+      <h1>Server</h1>
+      <p class="subtitle">Enter the server password to see payments as they come in.</p>
       <form id="login-form">
         <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" autofocus />
         <button type="submit" id="login-button" class="btn primary">Sign in</button>
@@ -37,7 +37,7 @@
   <main id="outlet-screen" class="center-screen hidden">
     <div class="card narrow">
       <p class="eyebrow">TREAT</p>
-      <h1>Which cashier is this?</h1>
+      <h1>Which outlet is this?</h1>
       <p class="subtitle">This screen will only show payments for the outlet you pick. You can change it later.</p>
       <div id="outlet-list" class="outlet-list"></div>
       <p id="outlet-error" class="error hidden" role="alert"></p>
@@ -48,7 +48,7 @@
   <!-- ================= MAIN: LIVE PAYMENTS + ALL TRANSACTIONS ================= -->
   <div id="main-screen" class="shell hidden">
     <header class="topbar">
-      <div class="brand">TREAT <span class="pill">Cashier</span></div>
+      <div class="brand">TREAT <span class="pill">Server</span></div>
       <div class="topbar-right">
         <span id="status" class="status" data-state="live" role="status">
           <span class="dot"></span><span id="status-text">Live</span>
@@ -57,7 +57,7 @@
         <button id="discount-button" type="button" class="btn ghost small">Discount voucher</button>
         <button id="sound-button" type="button" class="btn ghost small">Sound on</button>
         <button id="outlet-button" type="button" class="btn ghost small"></button>
-        <div class="tabs" role="tablist" aria-label="Cashier views">
+        <div class="tabs" role="tablist" aria-label="Server views">
           <button id="tab-live" type="button" class="tab active" role="tab" aria-selected="true" aria-controls="view-live">
             Live payments<span id="live-count" class="count hidden">0</span>
           </button>

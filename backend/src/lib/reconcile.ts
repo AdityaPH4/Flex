@@ -183,8 +183,8 @@ export async function reconcileDiscountReport(db: Db, input: ReportInput) {
     };
     if (repeats > 1) flag("duplicateOtp", `The same OTP is on ${repeats} orders in this report.`);
     else if (normBill(t.billNo) !== normBill(o.orderNo)) flag("wrongBill", `This OTP belongs to bill ${t.billNo ?? "(none)"} in Treat, not to this order.`);
-    else if (live.length === 0) flag("rejected", "Every Treat payment on this bill was rejected by the cashier.");
-    else if (live.some((l) => !l.acceptedAt)) flag("notAccepted", "The cashier hasn't pressed Accept on this bill in Treat yet.");
+    else if (live.length === 0) flag("rejected", "Every Treat payment on this bill was rejected on the server screen.");
+    else if (live.some((l) => !l.acceptedAt)) flag("notAccepted", "The server hasn't pressed Accept on this bill in Treat yet.");
     else if (o.discountAmount == null) flag("amountMismatch", "The order has no discount amount to compare.");
     else if (paise(o.discountAmount) !== paise(row.treatAmount)) {
       flag("amountMismatch", `Digitory discount ${rupees(o.discountAmount)}, Treat ${rupees(row.treatAmount)} (difference ${rupees(Math.abs(o.discountAmount - row.treatAmount))}).`);

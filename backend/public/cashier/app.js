@@ -364,7 +364,7 @@
     const badge = $("live-count");
     badge.textContent = String(count);
     badge.classList.toggle("hidden", count === 0);
-    document.title = count ? "(" + count + ") TREAT — Cashier" : "TREAT — Cashier";
+    document.title = count ? "(" + count + ") TREAT — Server" : "TREAT — Server";
     updateAllBanner(count);
   }
 
@@ -1049,7 +1049,7 @@
     error.textContent = message || "";
     error.classList.toggle("hidden", !message);
     $("login-password").focus();
-    document.title = "TREAT — Cashier";
+    document.title = "TREAT — Server";
   }
 
   function loginErrorText(err) {
@@ -1058,7 +1058,7 @@
       const mins = Math.max(1, Math.ceil(((err.data && err.data.retryAfterSeconds) || 300) / 60));
       return "Too many wrong attempts. Try again in " + mins + " minute" + (mins === 1 ? "" : "s") + ".";
     }
-    if (err.status === 503) return "The cashier screen isn't set up on the server yet.";
+    if (err.status === 503) return "This screen isn't set up yet.";
     return "Couldn't reach the server. Check the connection and try again.";
   }
 

@@ -187,7 +187,7 @@ export function VoucherKindScreen({ kind }: { kind: Kind }) {
         return;
       }
       if (err instanceof ApiError && (err.code === "voucher_not_active" || err.code === "voucher_expired")) {
-        setNotice("That voucher was already used, is being redeemed at the cashier, or has expired, so it can't be revoked.");
+        setNotice("That voucher was already used, is on a bill with a server, or has expired, so it can't be revoked.");
       } else {
         setNotice("Couldn't revoke the voucher. Check your connection and try again.");
       }
@@ -422,7 +422,7 @@ export function VoucherKindScreen({ kind }: { kind: Kind }) {
                   <Text style={styles.readyCodeLabel}>CODE</Text>
                   <Text style={styles.readyCodeValue}>{formatVoucherCode(ready.code)}</Text>
                 </Card>
-                <Text style={styles.sheetHint}>Valid till {formatDay(ready.validTill)}. Anyone with this code can use it at the cashier.</Text>
+                <Text style={styles.sheetHint}>Valid till {formatDay(ready.validTill)}. Anyone with this code can give it to their server.</Text>
                 <View style={styles.sheetActions}>
                   <Pressable onPress={() => onShare(ready)} style={({ pressed }) => [styles.whatsappButton, pressed && styles.pressed]}>
                     <MessageCircle size={20} color="#FFFFFF" />

@@ -27,7 +27,7 @@ export function whatsappShareUrl(v: Voucher): string {
       ? `Hello! You've been gifted a TOIT discount voucher: *${v.percent}% off your bill, up to ${formatRupees(v.amount)}*.\n\n`
       : `Hello! You've been gifted a TOIT voucher worth *${formatRupees(v.amount)}*.\n\n`) +
     `Your voucher code: *${v.code}*\n` +
-    `Simply share this code with the cashier when you settle your bill.\n\n` +
+    `Simply share this code with your server when you settle your bill.\n\n` +
     `A few things to keep in mind:\n` +
     `• It is valid till ${formatDay(v.validTill)}.\n` +
     `• It can be used on food and drinks.\n` +

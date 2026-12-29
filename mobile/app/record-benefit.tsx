@@ -30,7 +30,7 @@ import { colors, radii, spacing, shadows, type as t } from "@/theme/tokens";
 // Bill numbers are exactly this many digits; the server enforces it too (backend/src/routes/me.ts).
 const BILL_NO_DIGITS = 8;
 
-const OUTLETS = ["TOIT Indiranagar", "TOIT Bagmane", "TOIT Pune"];
+const OUTLETS = ["TOIT Indiranagar", "TOIT Mahadevapura", "TOIT Pune"];
 
 // Strips everything but digits and a single decimal point, capped at 2
 // decimal places - robust against a stray second "." (easy to fat-finger on
@@ -439,7 +439,7 @@ export default function RecordBenefitScreen() {
         <ConfirmDialog
           visible={rejected}
           title="Payment Rejected"
-          message="The cashier rejected this payment. Your balance is unchanged. Check the bill details and pay again."
+          message="Your server rejected this payment. Your balance is unchanged. Check the bill details and pay again."
           actions={[{ label: "OK", onPress: backToForm }]}
         />
 

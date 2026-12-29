@@ -4,6 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TREAT — Admin</title>
+<!-- Its own installable app on its own address (admin.…), so a saved admin icon never mixes with the employee app or the server screen. -->
+<meta name="theme-color" content="#F7F4EF" />
+<link rel="manifest" href="/admin/manifest.webmanifest" />
+<link rel="apple-touch-icon" href="/admin/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="TREAT Admin" />
+<link rel="icon" type="image/png" href="/admin/icon-192.png" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -281,7 +288,7 @@
       <section id="page-events" class="page hidden">
         <header class="page-header">
           <h1>Activity log</h1>
-          <p class="subtitle">What has been done in this admin portal - signing in, importing or downloading the employee list, revoking balances and so on - newest first. What employees do in the app or the cashier does at the till is not shown here. Entries are kept for 20 days.</p>
+          <p class="subtitle">What has been done in this admin portal - signing in, importing or downloading the employee list, revoking balances and so on - newest first. What employees do in the app or servers do at the till is not shown here. Entries are kept for 20 days.</p>
         </header>
         <div class="panel">
           <div class="search-row">

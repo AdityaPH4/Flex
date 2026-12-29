@@ -1,7 +1,7 @@
 {
   "id": "/cashier/",
-  "name": "TREAT Cashier",
-  "short_name": "Cashier",
+  "name": "TREAT Server",
+  "short_name": "Server",
   "start_url": "/cashier/",
   "scope": "/cashier/",
   "display": "standalone",
@@ -11,6 +11,6 @@
   "icons": [
     { "src": "/cashier/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/cashier/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/cashier/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/cashier/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
