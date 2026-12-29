@@ -278,7 +278,11 @@ needing EAS at all.
   password, and after that signs in with it. Not per-admin accounts: move to
   real accounts if more people need access or you want an audit trail.
   (Since 2026-12-16 one more person, `TECH_EMAIL`, can sign in, but only to the
-  Tickets page - see "Support tickets".)
+  Tickets page - see "Support tickets". Since 2026-12-29 `MORE_ADMIN_EMAILS`
+  (comma-separated) get the whole dashboard with Google every time; only
+  `ADMIN_EMAIL` can set or change the password. One of them who is also
+  `TECH_EMAIL` gets the Technical tickets too, signed "Tech support". The
+  activity log still says "admin", not which one.)
 
 ## Admin dashboard
 

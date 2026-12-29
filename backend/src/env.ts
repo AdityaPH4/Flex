@@ -27,6 +27,9 @@ export const env = {
   // The one person allowed into the admin dashboard (verified through Google;
   // she then sets her own password). Empty = nobody can sign in.
   adminEmail: (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase(),
+  // More people with the whole admin dashboard (comma-separated). Google sign-in every time: the one admin
+  // password stays ADMIN_EMAIL's, and only she can change it.
+  moreAdminEmails: (process.env.MORE_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean),
   // The tech person: signs in to the admin dashboard with Google and sees only the Tickets page, with the
   // employees' Technical Issue tickets (routes/tickets.ts). Empty = HR (ADMIN_EMAIL) gets those tickets too.
   techEmail: (process.env.TECH_EMAIL ?? "").trim().toLowerCase(),

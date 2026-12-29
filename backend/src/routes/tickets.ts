@@ -134,7 +134,8 @@ function requireStaff(req: Request, res: Response, next: NextFunction) {
   if (scheme !== "Bearer" || !token) return res.status(401).json({ error: "missing_token" });
   let team: Team;
   try {
-    verifyAdminToken(token);
+    // An admin who is also the tech person (MORE_ADMIN_EMAILS) answers the Technical tickets too.
+    res.locals.alsoTech = !!env.techEmail && verifyAdminToken(token).email === env.techEmail;
     team = "hr";
     setLog(res, { actor: "admin" });
   } catch {
@@ -150,8 +151,13 @@ function requireStaff(req: Request, res: Response, next: NextFunction) {
 }
 
 const teamOf = (res: Response) => res.locals.team as Team;
-const visible = (res: Response) => categoriesFor(teamOf(res), env);
-const author = (res: Response): TicketAuthor => (teamOf(res) === "hr" ? "HR" : "TECH");
+const visible = (res: Response): TicketCategory[] => {
+  const mine = categoriesFor(teamOf(res), env);
+  return res.locals.alsoTech && !mine.includes("TECHNICAL") ? [...mine, "TECHNICAL"] : mine;
+};
+// Replies are signed by the team: a Technical one from an admin who is also the tech person is Tech support's.
+const author = (res: Response, category: TicketCategory): TicketAuthor =>
+  teamOf(res) === "hr" && !(res.locals.alsoTech && category === "TECHNICAL") ? "HR" : "TECH";
 const employeeSelect = { select: { name: true, employeeCode: true } } as const;
 
 staffTicketsRouter.get("/tickets", requireStaff, async (req, res) => {
@@ -195,7 +201,7 @@ staffTicketsRouter.post("/tickets/:id/messages", requireStaff, async (req, res) 
   logTicket(res, t);
   await prisma.supportTicket.update({
     where: { id: t.id },
-    data: { status: "ANSWERED", messages: { create: { author: author(res), body: parsed.data.message } } },
+    data: { status: "ANSWERED", messages: { create: { author: author(res, t.category), body: parsed.data.message } } },
   });
   res.status(201).json({ ok: true });
 });

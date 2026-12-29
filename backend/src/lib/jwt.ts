@@ -32,16 +32,25 @@ export interface AdminTokenPayload {
   email: string;
 }
 
-export function signAdminToken(): string {
-  return jwt.sign({ isAdmin: true, email: env.adminEmail } satisfies AdminTokenPayload, env.jwtSecret, {
+type Staff = { adminEmail: string; moreAdminEmails: string[]; techEmail: string };
+const isAdminEmail = (email: string, s: Staff = env) => !!email && (email === s.adminEmail || s.moreAdminEmails.includes(email));
+
+/** What a Google sign-in to the admin dashboard gets: the whole dashboard, the Tickets page only, or nothing. Admin wins over tech. */
+export function googleRole(email: string, s: Staff = env): "admin" | "tech" | null {
+  if (isAdminEmail(email, s)) return "admin";
+  return s.techEmail && email === s.techEmail ? "tech" : null;
+}
+
+export function signAdminToken(email: string = env.adminEmail): string {
+  return jwt.sign({ isAdmin: true, email } satisfies AdminTokenPayload, env.jwtSecret, {
     expiresIn: `${env.adminSessionTtlHours}h`,
   });
 }
 
 export function verifyAdminToken(token: string): AdminTokenPayload {
   const payload = jwt.verify(token, env.jwtSecret) as AdminTokenPayload;
-  // email check: tokens from the old shared-password days carry none and die here
-  if (payload.isAdmin !== true || !env.adminEmail || payload.email !== env.adminEmail) throw new Error("not an admin token");
+  // email check: tokens from the old shared-password days carry none and die here, and so does anyone taken off the list
+  if (payload.isAdmin !== true || !isAdminEmail(payload.email)) throw new Error("not an admin token");
   return payload;
 }
 

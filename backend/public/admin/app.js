@@ -216,7 +216,7 @@ async function onGoogleCredential(response) {
     }
     setToken(body.token);
     localStorage.setItem(ROLE_KEY, body.role === "tech" ? "tech" : "admin");
-    if (body.role === "tech") { resetMode = false; return showDashboard(); } // Google every time, no password
+    if (body.role === "tech" || body.googleOnly) { resetMode = false; return showDashboard(); } // Google every time, no password
     if (body.passwordSet && !resetMode) showDashboard();
     else showPasswordForm(false);
     resetMode = false;

@@ -9,7 +9,7 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: "missing_token" });
   }
   try {
-    verifyAdminToken(token);
+    res.locals.adminEmail = verifyAdminToken(token).email; // ADMIN_EMAIL or one of MORE_ADMIN_EMAILS
   } catch {
     return res.status(401).json({ error: "invalid_or_expired_token" });
   }

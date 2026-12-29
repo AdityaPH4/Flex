@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { env } from "../env";
-import { signAdminToken, signTechToken } from "../lib/jwt";
+import { googleRole, signAdminToken, signTechToken } from "../lib/jwt";
 import { verifyGoogleIdToken } from "../lib/googleAuth";
 import { hashPassword, verifyPassword } from "../lib/adminPassword";
 import { requireAdmin } from "../middleware/adminAuth";
@@ -74,13 +74,18 @@ adminRouter.post("/google", async (req, res) => {
   } catch {
     return res.status(401).json({ error: "invalid_google_token" });
   }
-  // The tech person gets the Tickets page only (no password: Google every time). The admin wins if both are the same.
-  if (env.techEmail && email === env.techEmail && email !== env.adminEmail) {
+  // The tech person gets the Tickets page only (no password: Google every time). An admin wins if both are the same.
+  const role = googleRole(email);
+  if (role === "tech") {
     setLog(res, { detail: { role: "tech" } });
     return res.json({ token: signTechToken(), expiresInHours: env.adminSessionTtlHours, role: "tech" });
   }
-  if (!env.adminEmail || email !== env.adminEmail) {
+  if (role !== "admin") {
     return res.status(403).json({ error: "not_an_admin" });
+  }
+  // MORE_ADMIN_EMAILS: the whole dashboard, Google every time (the password is ADMIN_EMAIL's alone).
+  if (email !== env.adminEmail) {
+    return res.json({ token: signAdminToken(email), expiresInHours: env.adminSessionTtlHours, role: "admin", googleOnly: true });
   }
   lock.count = 0;
   lock.lockedUntil = 0;
@@ -92,6 +97,7 @@ adminRouter.use(requireAdmin);
 
 // Sets (or changes) her own password.
 adminRouter.post("/password", async (req, res) => {
+  if (res.locals.adminEmail !== env.adminEmail) return res.status(403).json({ error: "not_password_owner" });
   const parsed = passwordSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "password_too_short", minLength: 10 });
   const passwordHash = hashPassword(parsed.data.password);
