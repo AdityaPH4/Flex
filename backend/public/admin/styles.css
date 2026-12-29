@@ -865,3 +865,29 @@ td.actions .secondary-button, td.actions .danger-button {
 #events-body td.when { width: 1%; }
 #events-body td.log-result { min-width: 220px; }
 #tickets-body td.subject { font-weight: 600; white-space: normal; min-width: 220px; }
+
+/* ---------- Reconcile history: the day picker, Fetch now, one chip per check of that day ---------- */
+.recon-day-row { margin-bottom: 8px; }
+.recon-day-label { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.panel input.recon-day-input { width: 170px; padding-left: 12px; background-image: none; }
+.recon-runs { display: flex; flex-wrap: wrap; gap: 8px; }
+.run-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border: 1px solid rgba(36, 31, 26, 0.14);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text-primary);
+  font: 500 13px var(--body);
+  cursor: pointer;
+}
+.run-chip:hover { border-color: var(--gold-border); }
+.run-chip.active { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(212, 162, 76, 0.18); }
+.run-chip .run-when { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.run-chip .pill { padding-top: 1px; padding-bottom: 1px; font-size: 12px; }
+#recon-day-note { margin: 0 0 6px; }
+#recon-day-note:empty { display: none; }
+.recon-or { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }

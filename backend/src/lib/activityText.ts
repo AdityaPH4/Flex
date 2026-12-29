@@ -60,6 +60,11 @@ const EVENTS: Record<string, (d: Facts) => [string, string]> = {
     return [`Imported the employee list${which(d)}: ${parts[0]}${parts.length > 1 ? " - " + parts.slice(1).join(", ") : ""}`, `Tried to import the employee list${which(d)}`];
   },
 
+  "POST /api/admin/recon-runs/fetch": (d) => [
+    `Fetched Digitory's discount report for ${d.day} and checked it against Treat: ${Number(d.matched ?? 0)} matched, ${Number(d.needsLook ?? 0)} need a look, ${Number(d.noOtp ?? 0)} without an OTP, ${Number(d.missing ?? 0)} missing from Digitory`,
+    `Tried to fetch Digitory's discount report for ${d.day ?? "a day"}`,
+  ],
+
   "POST /api/admin/reconcile": (d) =>
     d.matched !== undefined
       ? [

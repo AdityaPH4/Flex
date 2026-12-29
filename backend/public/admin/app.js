@@ -1067,10 +1067,9 @@ runButton.addEventListener("click", async () => {
   runButton.textContent = "Reconciling...";
   try {
     reconcileData = await api("/reconcile", { method: "POST", body: JSON.stringify(reconcileReport) });
-    // Open on the first kind of problem that has rows, else on Matched.
-    const order = [...RECON_TABS.slice(1).map((t) => t[0]), "matched"];
-    reconcileSubtab = order.find((k) => reconCount(k)) || "matched";
+    openFirstProblemTab();
     renderReconcileResults();
+    showUploadInHistory(reconcileReport, reconcileData.runId);
   } catch (err) {
     reconcileError.textContent =
       err.body?.error === "invalid_body"
@@ -1081,6 +1080,166 @@ runButton.addEventListener("click", async () => {
     runButton.disabled = false;
     runButton.innerHTML = '<i class="ti ti-refresh"></i>Run reconciliation';
   }
+});
+
+// ---------------- Reconcile history: what the 4 AM job, Fetch now and uploads checked, by day ----------------
+// (backend/src/lib/reconRuns.ts). One chip per check of the picked day; the newest good one is shown.
+
+const reconDayInput = document.getElementById("recon-day");
+const reconFetchButton = document.getElementById("recon-fetch");
+const reconRunsBox = document.getElementById("recon-runs");
+const reconDayNote = document.getElementById("recon-day-note");
+const RUN_SOURCE = { nightly: "Nightly", fetch: "Fetched", upload: "Uploaded" };
+const istIsoToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+const isoDayBefore = (iso) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10);
+reconDayInput.max = istIsoToday();
+reconDayInput.value = isoDayBefore(istIsoToday());
+let reconRuns = [];
+let reconRunId = null;
+let reconDayGen = 0; // a slower, older answer must not overwrite a newer one
+let reconDayLoaded = false;
+
+// Opens on the first kind of problem that has rows, else on Matched.
+function openFirstProblemTab() {
+  const order = [...RECON_TABS.slice(1).map((t) => t[0]), "matched"];
+  reconcileSubtab = order.find((k) => reconCount(k)) || "matched";
+}
+
+function showReconError(message) {
+  reconcileError.textContent = message;
+  reconcileError.classList.remove("hidden");
+}
+
+function renderRunChips() {
+  reconRunsBox.innerHTML = reconRuns
+    .map((r) => {
+      const who = r.source !== "nightly" && r.by ? ` by ${r.by.split("@")[0]}` : "";
+      const state = r.status === "ok" ? `<span class="pill pill-success">${plural(r.orders ?? 0, "order")}</span>` : '<span class="pill pill-danger">Failed</span>';
+      return `<button type="button" class="run-chip${r.id === reconRunId ? " active" : ""}" data-id="${attr(r.id)}" role="tab" aria-selected="${r.id === reconRunId}">` +
+        `<span class="run-when">${escapeHtml(istTime(r.startedAt))}</span><span>${escapeHtml((RUN_SOURCE[r.source] ?? r.source) + who)}</span>${state}</button>`;
+    })
+    .join("");
+}
+
+function runNote(r) {
+  const when = istTime(r.startedAt);
+  const who = r.by ? ` by ${r.by}` : "";
+  const what = r.source === "nightly" ? "Checked by the 4 AM job" : r.source === "fetch" ? `Fetched from Digitory${who}` : `Uploaded${who}`;
+  if (r.status !== "ok") return `${what} on ${when}, but it didn't work: ${r.error ?? "unknown reason"}`;
+  const span = r.toDay ? ` (a report for ${dateOnly(r.day)} to ${dateOnly(r.toDay)})` : "";
+  // A business day closes at 3 AM India time the next morning; a fetch before that saw only part of the day.
+  const early = r.source === "fetch" && Date.parse(r.startedAt) < Date.parse(`${r.day}T03:00:00+05:30`) + 86400e3;
+  return `${what} on ${when}: ${plural(r.orders ?? 0, "order")} with an Open Discount${span}.` +
+    (early ? " The day wasn't over yet, so the 4 AM check will still run." : "");
+}
+
+function showNoRun(message) {
+  for (const id of ["reconcile-summary", "reconcile-subtabs", "reconcile-tab-hint", "reconcile-totals"]) document.getElementById(id).classList.add("hidden");
+  document.getElementById("reconcile-head").innerHTML = "";
+  document.getElementById("reconcile-body").innerHTML = "";
+  const empty = document.getElementById("reconcile-empty");
+  empty.textContent = message;
+  empty.classList.remove("hidden");
+}
+
+async function showRun(id) {
+  const gen = ++reconDayGen;
+  try {
+    const { run } = await api(`/recon-runs/${encodeURIComponent(id)}`);
+    if (gen !== reconDayGen) return;
+    reconRunId = run.id;
+    renderRunChips();
+    reconDayNote.textContent = runNote(run);
+    if (run.status === "ok" && run.result) {
+      reconcileData = run.result;
+      openFirstProblemTab();
+      renderReconcileResults();
+    } else showNoRun("This check didn't work, so there is nothing to show. Click Fetch from Digitory now, or upload the report by hand.");
+  } catch (err) {
+    if (err.message !== "unauthorized") showReconError("Couldn't open that check. Try again.");
+  }
+}
+
+// The picked day's checks; shows the newest good one unless `show` is false (the caller is showing a result itself).
+async function loadReconDay(day, { show = true } = {}) {
+  const gen = ++reconDayGen;
+  reconDayLoaded = true;
+  try {
+    const data = await api(`/recon-runs?day=${encodeURIComponent(day)}`);
+    if (gen !== reconDayGen) return;
+    reconRuns = data.runs;
+    if (!show) return renderRunChips();
+    const pick = reconRuns.find((r) => r.status === "ok") || reconRuns[0];
+    if (pick) return showRun(pick.id);
+    reconRunId = null;
+    renderRunChips();
+    reconDayNote.textContent = "";
+    showNoRun("No check for this day yet. Every morning at 4 AM Treat checks the day before. Click Fetch from Digitory now, or upload the report by hand.");
+  } catch (err) {
+    if (err.message !== "unauthorized") showReconError("Couldn't load this day's checks. Try again.");
+  }
+}
+
+// "28-Dec-2026" (a report's From) -> "2026-12-28", or null.
+function reportIsoDay(s) {
+  const m = String(s ?? "").match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
+  const month = m ? MONTHS.findIndex((x) => x.toLowerCase() === m[2].toLowerCase()) : -1;
+  return month < 0 ? null : `${m[3]}-${String(month + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
+// After an upload: pick the report's day and mark the upload among that day's checks (its result is already shown).
+async function showUploadInHistory(report, runId) {
+  const day = reportIsoDay(report.from);
+  if (!day || !runId) return;
+  reconDayInput.value = day;
+  reconRunId = runId;
+  await loadReconDay(day, { show: false });
+  const run = reconRuns.find((r) => r.id === runId);
+  if (run) reconDayNote.textContent = runNote(run);
+}
+
+reconRunsBox.addEventListener("click", (e) => {
+  const chip = e.target.closest(".run-chip");
+  if (chip) showRun(chip.dataset.id);
+});
+
+reconDayInput.addEventListener("change", () => {
+  reconcileError.classList.add("hidden");
+  if (reconDayInput.value) loadReconDay(reconDayInput.value);
+});
+
+reconFetchButton.addEventListener("click", async () => {
+  const day = reconDayInput.value;
+  if (!day) return;
+  reconcileError.classList.add("hidden");
+  reconFetchButton.disabled = true;
+  reconFetchButton.innerHTML = '<i class="ti ti-loader-2"></i>Fetching from Digitory...';
+  try {
+    const { run } = await api("/recon-runs/fetch", { method: "POST", body: JSON.stringify({ day }) });
+    reconRunId = run.id;
+    await loadReconDay(day, { show: false });
+    reconDayNote.textContent = runNote(run);
+    reconcileData = run.result;
+    openFirstProblemTab();
+    renderReconcileResults();
+  } catch (err) {
+    if (err.message === "unauthorized") return;
+    showReconError(
+      err.status === 502
+        ? `Couldn't get the report from Digitory: ${err.body?.message ?? "try again in a few minutes."}`
+        : err.status === 400
+          ? "Pick a day that isn't in the future."
+          : "Couldn't fetch the report. Check your connection and try again."
+    );
+    loadReconDay(day);
+  } finally {
+    reconFetchButton.disabled = false;
+    reconFetchButton.innerHTML = '<i class="ti ti-cloud-download"></i>Fetch from Digitory now';
+  }
+});
+
+document.querySelector('.nav-item[data-page="reconcile"]').addEventListener("click", () => {
+  if (!reconDayLoaded) loadReconDay(reconDayInput.value);
 });
 
 const payersText = (payers) =>

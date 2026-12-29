@@ -16,6 +16,71 @@ Object.assign(process.env, { SMTP_HOST: "localhost", SMTP_PORT: "4198", SMTP_USE
 // Phone sign-in codes go to the fake WhatsApp API below, never to Meta.
 Object.assign(process.env, { WHATSAPP_API_URL: "http://localhost:4197", WHATSAPP_PHONE_NUMBER_ID: "test-number", WHATSAPP_ACCESS_TOKEN: "test", WHATSAPP_TEMPLATE_NAME: "treat", WHATSAPP_TEMPLATE_LANGUAGE: "en" });
 
+// Digitory (the nightly reconcile download) goes to the fake below, never to the real back office: backend/.env holds
+// the owner's real login, and these override it. RECON_NIGHTLY=off keeps the 4 AM job out of the test server.
+Object.assign(process.env, { DIGITORY_API_URL: "http://localhost:4186", DIGITORY_EMAIL: "owner@test.local", DIGITORY_PASSWORD: "test-pass", DIGITORY_ACCOUNT_ID: "18", RECON_NIGHTLY: "off", RECON_ALERT_EMAIL: "alerts@test.local", RECON_GCHAT_WEBHOOK: "http://localhost:4185/chat" });
+
+/** A fake Google Chat webhook on RECON_GCHAT_WEBHOOK: keeps the text of every message posted to the space. */
+export function chatSink() {
+  const sink = {
+    messages: [] as string[],
+    start: () => new Promise<void>((resolve, reject) => void server.once("error", reject).listen(4185, resolve)),
+    stop: () => void server.close(),
+  };
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      try { sink.messages.push(JSON.parse(body).text); } catch { sink.messages.push(body); }
+      res.writeHead(200, { "Content-Type": "application/json" }).end("{}");
+    });
+  });
+  return sink;
+}
+
+/** A fake Digitory back office on DIGITORY_API_URL: sign-in gives a token, the export needs it and answers `csv`. */
+export function digitorySink() {
+  const sink = {
+    csv: "",
+    mode: "ok" as "ok" | "badLogin" | "unverified" | "otp" | "noStores" | "wrongDay" | "html" | "down",
+    exports: [] as { auth?: string; appId: string; form: URLSearchParams }[],
+    logins: 0,
+    logouts: 0,
+    start: () => new Promise<void>((resolve, reject) => void server.once("error", reject).listen(4186, resolve)),
+    stop: () => void server.close(),
+  };
+  const json = (res: http.ServerResponse, status: number, body: unknown) =>
+    void res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (sink.mode === "down") return void res.writeHead(503).end("down for maintenance");
+      if (req.url === "/login") {
+        sink.logins++;
+        const b = JSON.parse(body || "{}");
+        if (sink.mode === "badLogin" || b.emailID !== "owner@test.local" || b.password !== "test-pass") return json(res, 400, { errCode: 400, message: "Invalid credentials" });
+        if (sink.mode === "unverified") return json(res, 403, { errCode: 403, message: "Please verify your email to continue" });
+        if (sink.mode === "otp") return json(res, 206, { loggedInEmployee: { id: 7, deviceID: "d" } });
+        const stores = sink.mode === "noStores" ? [] : [{ id: 29 }, { id: 33 }, { id: 340 }];
+        return json(res, 200, { message: "ok", loggedInEmployee: { accountID: 18, token: "tok-123", stores } });
+      }
+      if (req.url === "/api/v1/accounts/18/exportDiscountReport") {
+        sink.exports.push({ auth: req.headers.authorization, appId: String(req.headers["app-id"] ?? ""), form: new URLSearchParams(body) });
+        if (req.headers.authorization !== "Bearer tok-123") return json(res, 401, { errCode: 401, message: "Un-authorized access" });
+        if (sink.mode === "html") return void res.writeHead(200, { "Content-Type": "text/html" }).end("<html>maintenance</html>");
+        // Like the real export, the title line says the period that was asked for ("wrongDay": some other day).
+        const f = new URLSearchParams(body);
+        const [from, to] = sink.mode === "wrongDay" ? ["01-Dec-2026", "01-Dec-2026"] : [f.get("fromDate"), f.get("toDate")];
+        return void res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8" }).end(sink.csv.replace(/From : [^\s,]+\s+To : [^\s,]+/, `From : ${from}  To : ${to}`));
+      }
+      if (req.url === "/logout") { sink.logouts++; return json(res, 200, {}); }
+      res.writeHead(404).end();
+    });
+  });
+  return sink;
+}
+
 /** A fake WhatsApp Cloud API on the test server's WHATSAPP_API_URL: keeps every message body; `failing` answers 500. */
 export function whatsappSink() {
   const sink = {
@@ -26,7 +91,7 @@ export function whatsappSink() {
       const m = sink.messages.filter((x) => x.to === to).at(-1);
       return m?.template?.components?.[0]?.parameters?.[0]?.text as string | undefined;
     },
-    start: () => new Promise<void>((resolve) => server.listen(4197, resolve)),
+    start: () => new Promise<void>((resolve, reject) => void server.once("error", reject).listen(4197, resolve)),
     stop: () => void server.close(),
   };
   const server = http.createServer((req, res) => {
@@ -78,7 +143,7 @@ export function mailSink() {
   });
   return {
     mails,
-    start: () => new Promise<void>((resolve) => server.listen(4198, resolve)),
+    start: () => new Promise<void>((resolve, reject) => void server.once("error", reject).listen(4198, resolve)),
     stop: () => void server.close(),
     /** Waits (up to 5 s) for `n` emails mentioning `about`: they go out after the API has answered. */
     async arrived(n: number, about: string) {

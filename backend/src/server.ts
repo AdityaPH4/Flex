@@ -16,6 +16,7 @@ import { adminRouter } from "./routes/admin";
 import { cashierRouter } from "./routes/cashier";
 import { meTicketsRouter, staffTicketsRouter } from "./routes/tickets";
 import { eventLogger, startEventLogPruning } from "./lib/eventLog";
+import { startNightlyRecon } from "./lib/reconRuns";
 
 // Last-resort safety net for anything that still manages to reject outside
 // of a request entirely (e.g. background code, not caught by the line
@@ -82,4 +83,6 @@ app.use(
 app.listen(env.port, () => {
   console.log(`TOIT benefits API listening on :${env.port}`);
   startEventLogPruning();
+  if (env.reconNightly) startNightlyRecon(); // 4 AM India time: the day before's Digitory report (lib/reconRuns.ts)
+  else console.log("[recon] nightly Digitory reconcile off (needs RECON_NIGHTLY=on and DIGITORY_EMAIL)");
 });

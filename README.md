@@ -469,6 +469,31 @@ template with the 6-digit code as `{{1}}`, they type it in and get the same sess
 - The template must be APPROVED on the paid account that owns `WHATSAPP_PHONE_NUMBER_ID`. "treat" is a Marketing
   template; Authentication templates are blocked for the account for now (Meta error 2388185).
 
+## Nightly reconciliation from Digitory (2026-12-29)
+
+Every morning at **4 AM India time** the server downloads the **day before's** Discount Report from Digitory's back
+office and reconciles it exactly like an uploaded file; each check is saved (`ReconRun`) and the Reconcile page shows
+them by day (the day before by default), with **Fetch from Digitory now** for any day. Uploads are saved there too.
+
+- **How it fetches** (`lib/digitory.ts`, recorded from the owner clicking through rms-pos.digitory.com): `POST
+  {DIGITORY_API_URL}/login` with the owner's email + password -> a token (`loggedInEmployee.token`); `POST
+  /api/v1/accounts/{DIGITORY_ACCOUNT_ID}/exportDiscountReport` (form: that day From = To, `reportType=Csv`,
+  `discountType=3` = Open Discount, every store the login lists) with `Authorization: Bearer <token>` -> the same CSV
+  as the Export button; then `POST /logout`. A report for any other period than the one asked for is refused. Not an official API: if Digitory changes its website the fetch fails
+  with a plain reason and the alert email goes out; uploading by hand still works.
+- **When** (`lib/reconRuns.ts`): a check every 5 minutes inside the server; from 4 AM it makes sure the day before has a
+  good run (Treat's business day ends at 3 AM). A failed try is retried 10 minutes later, at most 3 a night; the third
+  failure emails `RECON_ALERT_EMAIL` (default `TECH_EMAIL`). A server down at 4 AM catches up when it starts.
+- **Settings** (`backend/.env`, never committed): `DIGITORY_EMAIL`, `DIGITORY_PASSWORD`, optional `DIGITORY_ACCOUNT_ID`
+  (18), `DIGITORY_API_URL`, `RECON_ALERT_EMAIL`, `RECON_GCHAT_WEBHOOK` (the Chat space told each night: "Recon ran at
+  4:02 AM for 28 Dec. Report fetched." or "Recon did not run due to an error ... Error: ..."). The job runs only with
+  `RECON_NIGHTLY=on` (the live server alone), so a laptop holding the login never signs in by itself.
+- **Done** = a good nightly or fetched run that started after the day closed (3 AM); a peek at a day still open
+  doesn't count. Each check also looks at the day before yesterday, so a day missed past midnight is still fetched.
+  Digitory files after-midnight orders under the previous day, like Treat's business day (checked 2026-12-29).
+- **Routes:** `GET /api/admin/recon-runs?day=YYYY-MM-DD`, `GET /api/admin/recon-runs/:id`, `POST
+  /api/admin/recon-runs/fetch {day}`. Tests use a fake Digitory (`digitorySink` in `test/db.ts`), never the real one.
+
 ## Support tickets (2026-12-16)
 
 BRD BR-33. Employees raise tickets inside Treat; HR and department tickets (top-ups, BR-32) are meant for Zoho

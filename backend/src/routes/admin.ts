@@ -13,6 +13,7 @@ import { getOrCreatePeriod, listCurrentBalancesForActiveEmployees } from "../lib
 import { effectiveAllowance } from "../lib/lastDay";
 import { roundMoney } from "../lib/money";
 import { reconcileDiscountReport } from "../lib/reconcile";
+import { dayBefore, dayDate, fetchAndReconcile, istDay, runView, runsForDay, saveUploadRun, ymd } from "../lib/reconRuns";
 
 export const adminRouter = Router();
 
@@ -840,6 +841,7 @@ adminRouter.post("/reconcile", async (req, res) => {
     return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() });
   }
   const result = await reconcileDiscountReport(prisma, parsed.data);
+  const run = await saveUploadRun(parsed.data, result, res.locals.adminEmail); // the Reconcile page's history
   setLog(res, {
     detail: {
       orders: parsed.data.orders.length,
@@ -851,5 +853,45 @@ adminRouter.post("/reconcile", async (req, res) => {
       to: parsed.data.to,
     },
   });
-  res.json(result);
+  res.json({ ...result, runId: run.id });
+});
+
+// ---------------- Reconcile history: the 4 AM nightly fetch, "Fetch from Digitory now", uploads ----------------
+// (lib/reconRuns.ts). The page picks a day (the day before by default) and shows that day's runs and results.
+
+const dayParam = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .transform((s, ctx) => {
+    const [y, m, d] = s.split("-").map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "not a day" });
+      return z.NEVER;
+    }
+    return { y, m, d };
+  });
+const notFuture = (day: { y: number; m: number; d: number }) => dayDate(day).getTime() <= dayDate(istDay(new Date())).getTime();
+
+adminRouter.get("/recon-runs", async (req, res) => {
+  const parsed = z.object({ day: dayParam.optional() }).safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_day" });
+  const day = parsed.data.day ?? dayBefore(istDay(new Date()));
+  res.json({ day: ymd(day), runs: (await runsForDay(day)).map((r) => runView(r, false)) });
+});
+
+adminRouter.get("/recon-runs/:id", async (req, res) => {
+  const run = await prisma.reconRun.findUnique({ where: { id: req.params.id } });
+  if (!run) return res.status(404).json({ error: "not_found" });
+  res.json({ run: runView(run, true) });
+});
+
+adminRouter.post("/recon-runs/fetch", async (req, res) => {
+  const parsed = z.object({ day: dayParam }).safeParse(req.body);
+  if (!parsed.success || !notFuture(parsed.data.day)) return res.status(400).json({ error: "invalid_day" });
+  const { run, errorCode } = await fetchAndReconcile({ day: parsed.data.day, source: "fetch", by: res.locals.adminEmail });
+  const s = run.summary as { matched?: number; needsLook?: number; noOtp?: number; missing?: number } | null;
+  setLog(res, { detail: { day: ymd(parsed.data.day), orders: run.orders, matched: s?.matched, needsLook: s?.needsLook, noOtp: s?.noOtp, missing: s?.missing } });
+  if (run.status !== "ok") return res.status(502).json({ error: errorCode, message: run.error, run: runView(run, false) });
+  res.json({ run: runView(run, true) });
 });

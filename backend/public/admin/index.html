@@ -249,10 +249,18 @@
       <section id="page-reconcile" class="page hidden">
         <header class="page-header">
           <h1>Reconcile</h1>
-          <p class="subtitle">Upload Digitory's Discount Report (CSV). Each order's Discount Comment should hold the Treat OTP: the order is matched to the Treat bill with that OTP, and its Discount Amount is compared with what Treat recorded for that bill.</p>
+          <p class="subtitle">Every morning at 4 AM, Treat downloads the day before's Discount Report from Digitory and checks it. Each order's Discount Comment should hold the Treat OTP: the order is matched to the Treat bill with that OTP, and its Discount Amount is compared with what Treat recorded for that bill. Pick a day to see its check, or upload a report by hand.</p>
         </header>
 
         <div class="panel">
+          <div class="toolbar recon-day-row">
+            <label for="recon-day" class="recon-day-label">Day</label>
+            <input type="date" id="recon-day" class="search-input recon-day-input" />
+            <button id="recon-fetch" type="button" class="secondary-button"><i class="ti ti-cloud-download"></i>Fetch from Digitory now</button>
+            <div id="recon-runs" class="recon-runs" role="tablist" aria-label="Checks of this day"></div>
+          </div>
+          <p id="recon-day-note" class="hint"></p>
+          <p class="recon-or">Or upload a report by hand</p>
           <div class="reconcile-actions">
             <label class="secondary-button file-button">
               <i class="ti ti-file-upload"></i>Upload Discount Report

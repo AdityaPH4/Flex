@@ -33,6 +33,19 @@ export const env = {
   // The tech person: signs in to the admin dashboard with Google and sees only the Tickets page, with the
   // employees' Technical Issue tickets (routes/tickets.ts). Empty = HR (ADMIN_EMAIL) gets those tickets too.
   techEmail: (process.env.TECH_EMAIL ?? "").trim().toLowerCase(),
+  // Digitory's back office, for the nightly reconcile (lib/digitory.ts, lib/reconRuns.ts): the owner's login and
+  // account. The nightly job runs only with RECON_NIGHTLY=on (set on the live server alone) and an email.
+  digitory: {
+    apiUrl: (process.env.DIGITORY_API_URL || "https://rms-api.digitory.com").replace(/\/+$/, ""),
+    email: (process.env.DIGITORY_EMAIL ?? "").trim(),
+    password: process.env.DIGITORY_PASSWORD ?? "",
+    accountId: Number(process.env.DIGITORY_ACCOUNT_ID || 18),
+  },
+  reconNightly: process.env.RECON_NIGHTLY === "on" && !!(process.env.DIGITORY_EMAIL ?? "").trim(),
+  // Who is emailed when the nightly fetch fails three times. Default: the tech person, else the admin.
+  reconAlertEmail: (process.env.RECON_ALERT_EMAIL || process.env.TECH_EMAIL || process.env.ADMIN_EMAIL || "").trim(),
+  // A Google Chat space told each night whether the reconcile ran (a webhook link: anyone with it can post there).
+  reconChatWebhook: (process.env.RECON_GCHAT_WEBHOOK ?? "").trim(),
   // Each new ticket is emailed to its team's inbox (routes/tickets.ts) from the SMTP mailbox below (lib/mail.ts).
   // Empty inbox = no email for that kind of ticket; empty SMTP_HOST = no email at all.
   ticketInbox: { TECHNICAL: (process.env.TICKET_EMAIL_TECH ?? "").trim(), HR_BENEFITS: (process.env.TICKET_EMAIL_HR ?? "").trim() },
