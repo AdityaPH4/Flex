@@ -393,8 +393,8 @@ const importRowSchema = z.object({
   email_id: z.string().trim().email(),
   ref_no: z.string().trim().min(1),
   amount: z.coerce.number().positive().multipleOf(0.01),
-  // Optional (HR contact info only, never used to log in): column absent = leave
-  // what is stored alone; present = the file wins, an empty cell clears it.
+  // Optional: the number phone sign-in looks up (WhatsApp code; any usual format, see phone10 in lib/otp.ts).
+  // Column absent = leave what is stored alone; present = the file wins, an empty cell clears it.
   phone_number: z.string().trim().optional(),
   "Cost Center": z.string().trim().min(1),
   // Not z.coerce.number() alone - an empty cell would coerce to Number("") = 0,

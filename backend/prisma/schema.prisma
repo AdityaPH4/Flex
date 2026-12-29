@@ -39,7 +39,7 @@ model Employee {
   employeeCode String   @unique // = the wallet system's wallet_no - the real identifier HR uploads, not an invented code
   name         String
   email        String   @unique // used for Google Sign-In login - must match the employee's Google account
-  phone        String?  // optional HR contact info only - not used for login
+  phone        String?  // optional, from the upload's phone_number: what phone sign-in matches (last 10 digits)
   photoUrl     String?
   designation  String?  // free-text label shown in UI (may differ from Role.name) - sourced from the wallet upload's ref_no
   department   String?

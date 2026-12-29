@@ -1,4 +1,4 @@
-import { api, makeEmployee, resetDb, startServer, stopServer, whatsappSink } from "./db";
+import { api, makeEmployee, resetDb, staffTokens, startServer, stopServer, whatsappSink } from "./db";
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
@@ -119,6 +119,31 @@ test("if WhatsApp refuses, the app is told and that code doesn't count", async (
   assert.equal(r.body.error, "whatsapp_failed");
   wa.failing = false;
   assert.equal((await request("9000000008")).status, 200, "no 30 s wait after a failed send");
+});
+
+test("the employee upload's phone_number is what phone sign-in finds; the column is optional", async () => {
+  const { hr } = await staffTokens();
+  const row = (wallet: string, phone?: string) => ({
+    wallet_no: wallet, ref_no: "Crew", amount: "3000", limit: "3000", customer_name: `Employee ${wallet}`, email_id: `${wallet}@test.local`,
+    valid_from: "01-Dec-2026", valid_to: "31-Dec-2027", Grade: "G1", DOJ: "01-Jan-2024", "Cost Center": "Toit - Bengaluru",
+    ...(phone === undefined ? {} : { phone_number: phone }),
+  });
+  const upload = (rows: object[]) => api("/api/admin/employees/import", { token: hr, body: { rows } });
+
+  // A blank phone cell is fine: that person just signs in with Google.
+  const first = await upload([row("5001", "+91 98765 43210"), row("5002", "9123456780"), row("5003", "")]);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.summary.created, 3);
+
+  assert.equal((await request("9876543210")).status, 200, "the number as typed in the file, +91 and spaces included");
+  const v = await verify("9876543210", wa.lastCode("919876543210")!);
+  assert.equal(v.status, 200);
+  assert.equal((await api("/api/me", { token: v.body.token })).body.employeeCode, "5001", "signed in as the uploaded employee");
+
+  // A later file without the phone_number column keeps the numbers already saved.
+  assert.equal((await upload([row("5001"), row("5002"), row("5003")])).status, 200);
+  assert.equal((await request("9123456780")).status, 200);
+  assert.equal(wa.messages.at(-1).to, "919123456780");
 });
 
 test("phone10 reads the usual ways a number is written", async () => {
