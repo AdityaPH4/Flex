@@ -1,10 +1,9 @@
 import { Router } from "express";
-import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "../db";
 import { env } from "../env";
 import { signCashierToken } from "../lib/jwt";
-import { OUTLET_NAMES } from "../lib/outlets";
+import { outletsForPassword } from "../lib/cashierPasswords";
 import { roundMoney } from "../lib/money";
 import { startOfDayIST } from "../lib/istDay";
 import { requireCashier } from "../middleware/cashierAuth";
@@ -21,31 +20,12 @@ export const cashierRouter = Router();
 // this only stops a runaway query, and the response says when it kicked in.
 const MAX_TRANSACTIONS = 1000;
 
-function constantTimeEquals(a: string, b: string): boolean {
-  // Hash both sides first so a length difference can't leak through an early return.
-  const hashA = crypto.createHash("sha256").update(a).digest();
-  const hashB = crypto.createHash("sha256").update(b).digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
+// Every route below works on the bills of one outlet: the one whose password this screen signed in with
+// (res.locals.cashierOutlet, set by requireCashier). An `outlet` a screen sends is ignored.
+const outletOf = (res: { locals: Record<string, unknown> }) => res.locals.cashierOutlet as string;
 
-// Login throttle: a shared password is guessable if nothing slows guessing
-// down. In-memory and per client IP (server.ts trusts Caddy's
-// X-Forwarded-For, so req.ip is the real address) - a restart simply resets
-// it, which is fine for what it's guarding.
-const MAX_FAILED_LOGINS = 10;
-const FAILED_LOGIN_WINDOW_MS = 10 * 60 * 1000;
-const LOCKOUT_MS = 5 * 60 * 1000;
-const failedLogins = new Map<string, { count: number; firstAt: number; lockedUntil: number }>();
-
-function pruneFailedLogins(now: number) {
-  if (failedLogins.size < 500) return;
-  for (const [key, entry] of failedLogins) {
-    if (entry.lockedUntil <= now && now - entry.firstAt > FAILED_LOGIN_WINDOW_MS) {
-      failedLogins.delete(key);
-    }
-  }
-}
-
+// No limit on wrong passwords (the owner's call, 2026-12-30: a locked-out till must never block service). The old
+// 10-tries lockout is gone; the price is that a short password can be guessed by anyone who keeps trying.
 const loginSchema = z.object({ password: z.string().min(1).max(200) });
 
 cashierRouter.post("/login", (req, res) => {
@@ -53,42 +33,25 @@ cashierRouter.post("/login", (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "invalid_body" });
   }
-  if (!env.cashierPassword) {
+  if (!Object.keys(env.cashierPasswords).length) {
     return res.status(503).json({ error: "cashier_screen_not_configured" });
   }
 
-  const now = Date.now();
-  const key = req.ip ?? "unknown";
-  pruneFailedLogins(now);
-  const entry = failedLogins.get(key);
-  if (entry && entry.lockedUntil > now) {
-    return res.status(429).json({
-      error: "too_many_attempts",
-      retryAfterSeconds: Math.ceil((entry.lockedUntil - now) / 1000),
-    });
+  const outlets = outletsForPassword(parsed.data.password, env.cashierPasswords);
+  if (!outlets.length) return res.status(401).json({ error: "invalid_password" });
+
+  // Two outlets with the same password: there's no telling which till this is. Their passwords must differ.
+  if (outlets.length > 1) {
+    console.error("[cashier] two outlets share a server-screen password - give each its own CASHIER_PASSWORD_<OUTLET>");
+    return res.status(503).json({ error: "cashier_passwords_not_unique" });
   }
 
-  if (!constantTimeEquals(parsed.data.password, env.cashierPassword)) {
-    const current =
-      entry && now - entry.firstAt <= FAILED_LOGIN_WINDOW_MS
-        ? entry
-        : { count: 0, firstAt: now, lockedUntil: 0 };
-    current.count += 1;
-    failedLogins.set(
-      key,
-      current.count >= MAX_FAILED_LOGINS
-        ? { count: 0, firstAt: now, lockedUntil: now + LOCKOUT_MS }
-        : current
-    );
-    return res.status(401).json({ error: "invalid_password" });
-  }
-
-  failedLogins.delete(key);
-  res.json({ token: signCashierToken(), expiresInDays: env.cashierSessionTtlDays });
+  res.json({ token: signCashierToken(outlets[0]), outlet: outlets[0], expiresInDays: env.cashierSessionTtlDays });
 });
 
+// Just this screen's own outlet: with one outlet the screen skips its "which till" step and shows that one.
 cashierRouter.get("/outlets", requireCashier, (_req, res) => {
-  res.json({ outlets: OUTLET_NAMES });
+  res.json({ outlets: [outletOf(res)] });
 });
 
 type PayerRow = Prisma.BenefitTransactionGetPayload<{
@@ -114,7 +77,7 @@ const payerOf = (t: PayerRow) => ({
 });
 
 const paymentsQuerySchema = z.object({
-  outlet: z.string().trim().min(1).max(120).optional(),
+  outlet: z.string().trim().min(1).max(120).optional(), // ignored: the screen's own outlet is used
   since: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
@@ -139,7 +102,7 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "invalid_query" });
   }
-  const { outlet, since, limit } = parsed.data;
+  const { since, limit } = parsed.data;
 
   // Taken before the query so the next poll's overlap covers anything that
   // commits while this one is running.
@@ -147,7 +110,7 @@ cashierRouter.get("/payments", requireCashier, async (req, res) => {
   const oldest = new Date(serverTime.getTime() - OPEN_BILL_MAX_AGE_MS);
   // A poll after a long gap (screen asleep, connection down) still never reaches past the cap.
   const from = since && new Date(since) > oldest ? new Date(since) : oldest;
-  const outletFilter = outlet ? { outletName: outlet } : {};
+  const outletFilter = { outletName: outletOf(res) };
 
   // A bill is "touched" by a new payment, a rejection or an acceptance (so every
   // cashier screen sees it change, not just the one that tapped it).
@@ -242,7 +205,7 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
       where: { id: id.data },
       include: { employee: { select: { employeeCode: true } } },
     });
-    if (!t) return "not_found" as const;
+    if (!t || t.outletName !== outletOf(res)) return "not_found" as const; // another outlet's payment: not this screen's to touch
     // Once accepted, the employee has already seen "Payment successful" - too late to reject.
     if (t.acceptedAt) return "already_accepted" as const;
     const voided = await tx.benefitTransaction.updateMany({
@@ -285,15 +248,15 @@ cashierRouter.post("/payments/:id/reject", requireCashier, async (req, res) => {
 const applyVoucherSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/),
   billNo: z.string().trim().regex(/^\d{8}$/), // same rule as an employee's payment (routes/me.ts)
-  outlet: z.string().trim().min(1).max(120).nullable(),
+  outlet: z.string().trim().min(1).max(120).nullish(), // ignored: the bill is at this screen's own outlet
 });
 
 cashierRouter.post("/vouchers/apply", requireCashier, async (req, res) => {
   const parsed = applyVoucherSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
-  const { code, billNo, outlet } = parsed.data;
+  const { code, billNo } = parsed.data;
 
-  const result = await redeemVoucher(code, { billNo, outletName: outlet });
+  const result = await redeemVoucher(code, { billNo, outletName: outletOf(res) });
   if ("error" in result) {
     return res.status(result.error === "voucher_not_found" ? 404 : 409).json({ error: result.error });
   }
@@ -325,14 +288,14 @@ const applyDiscountSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/),
   billNo: z.string().trim().regex(/^\d{8}$/),
   billAmount: billAmountSchema,
-  outlet: z.string().trim().min(1).max(120), // needed: the bill's other vouchers are checked on the outlet's bill
+  outlet: z.string().trim().min(1).max(120).nullish(), // ignored: the bill is at this screen's own outlet
 });
 
 cashierRouter.post("/vouchers/apply-discount", requireCashier, async (req, res) => {
   const parsed = applyDiscountSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
-  const { code, billNo, billAmount, outlet } = parsed.data;
-  const result = await redeemVoucher(code, { billNo, outletName: outlet, billAmount });
+  const { code, billNo, billAmount } = parsed.data;
+  const result = await redeemVoucher(code, { billNo, outletName: outletOf(res), billAmount });
   if ("error" in result) return res.status(voucherErrorStatus(result.error)).json({ error: result.error });
   const row = await prisma.benefitTransaction.findUniqueOrThrow({
     where: { id: result.txnId },
@@ -353,7 +316,7 @@ cashierRouter.post("/payments/accept", requireCashier, async (req, res) => {
   const now = new Date();
   const count = await prisma.$transaction(async (tx) => {
     const rows = await tx.benefitTransaction.findMany({
-      where: { id: { in: parsed.data.ids }, status: "confirmed", acceptedAt: null },
+      where: { id: { in: parsed.data.ids }, status: "confirmed", acceptedAt: null, outletName: outletOf(res) },
       select: { id: true, voucherId: true, periodId: true, amount: true },
     });
     let accepted = 0;
@@ -381,7 +344,7 @@ cashierRouter.post("/payments/accept", requireCashier, async (req, res) => {
 });
 
 const transactionsQuerySchema = z.object({
-  outlet: z.string().trim().min(1).max(120).optional(),
+  outlet: z.string().trim().min(1).max(120).optional(), // ignored: the screen's own outlet is used
 });
 
 // Every payment recorded since midnight IST, newest first, one row per
@@ -393,8 +356,6 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "invalid_query" });
   }
-  const { outlet } = parsed.data;
-
   const serverTime = new Date();
   const dayStart = startOfDayIST(serverTime);
 
@@ -402,7 +363,7 @@ cashierRouter.get("/transactions", requireCashier, async (req, res) => {
     where: {
       status: "confirmed",
       createdAt: { gte: dayStart },
-      ...(outlet ? { outletName: outlet } : {}),
+      outletName: outletOf(res),
     },
     include: {
       employee: { select: { name: true, employeeCode: true } },

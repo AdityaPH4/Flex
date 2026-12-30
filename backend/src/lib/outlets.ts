@@ -1,8 +1,7 @@
-// The outlets an employee can pick when recording a payment (TOIT Bagmane was renamed TOIT Mahadevapura, 2026-12-29). Keep in sync
-// with OUTLETS in mobile/app/record-benefit.tsx - the app sends one of these
-// exact strings as BenefitTransaction.outletName, and the cashier screen
-// filters on it to show each till only its own outlet's payments.
-// The cashier screen offers only these: just Indiranagar for now (with a single
-// outlet the screen skips the "which till" step). Add the others back here when
-// their tills come on.
-export const OUTLET_NAMES = ["TOIT Indiranagar"];
+// The outlets with a server screen (2026-12-30: Indiranagar and Mahadevapura; TOIT Bagmane was renamed
+// TOIT Mahadevapura on 2026-12-29). The names must match OUTLETS in mobile/app/record-benefit.tsx: the app
+// sends one of those exact strings as BenefitTransaction.outletName, and each server screen shows only its
+// own outlet's payments. Each outlet here has its own password, CASHIER_PASSWORD_<OUTLET>
+// (lib/cashierPasswords.ts), and the password a screen signs in with decides its outlet.
+// Add an outlet here, and its password to the server's .env, when its till comes on.
+export const OUTLET_NAMES = ["TOIT Indiranagar", "TOIT Mahadevapura"];

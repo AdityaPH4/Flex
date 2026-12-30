@@ -8,7 +8,7 @@ import path from "node:path";
 const SCRATCH = "postgresql://postgres@localhost:5440/treat_test?schema=toit_benefits";
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? SCRATCH;
 if (!process.env.DATABASE_URL.includes("localhost:5440")) throw new Error("tests only run against the scratch database on localhost:5440");
-Object.assign(process.env, { JWT_SECRET: "test", GOOGLE_CLIENT_ID: "test", CASHIER_PASSWORD: "test", PORT: "4199", ADMIN_EMAIL: "hr@test.local", TECH_EMAIL: "tech@test.local" });
+Object.assign(process.env, { JWT_SECRET: "test", GOOGLE_CLIENT_ID: "test", CASHIER_PASSWORD_TOIT_INDIRANAGAR: "test", CASHIER_PASSWORD_TOIT_MAHADEVAPURA: "test-mahadevapura", PORT: "4199", ADMIN_EMAIL: "hr@test.local", TECH_EMAIL: "tech@test.local" });
 // More admins (Google only): boss is admin only; tech@ is also the tech person, to test someone who is both.
 process.env.MORE_ADMIN_EMAILS = " Boss@test.local , tech@test.local";
 // Ticket emails go to the fake mail server below, never through the real mailbox in backend/.env.

@@ -341,7 +341,9 @@ body.on-main { min-height: 0; overflow: hidden; }
 
 /* Top of the card: amount + bill on the left, the bill's one OTP on the right (it drops below the amount if the card is too narrow for both). */
 .top-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 16px; min-width: 0; }
-.top-main { display: flex; flex-direction: column; gap: clamp(3px, 0.9vh, 9px); min-width: 0; }
+/* flex 1 1 0 + min-width: min-content: the OTP drops below only when the amount itself doesn't fit beside it; a long
+   outlet name (TOIT Mahadevapura) wraps under the bill number instead, so the payer lines keep their room. */
+.top-main { display: flex; flex-direction: column; gap: clamp(3px, 0.9vh, 9px); flex: 1 1 0; min-width: min-content; }
 .bill-otp { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; background: var(--gold-soft); color: var(--gold-text); border-radius: 14px; padding: 4px 14px 6px; }
 .bill-otp-label { font-size: clamp(10px, min(1.8vh, 1.5vw), 13px); font-weight: 700; letter-spacing: 0.14em; line-height: 1.2; }
 .bill-otp-code { font-family: var(--display); font-weight: 700; letter-spacing: 0.06em; line-height: 1.05; white-space: nowrap; font-size: clamp(24px, min(6.4vh, 5vw), 52px); }

@@ -8,7 +8,8 @@ export function requireCashier(req: Request, res: Response, next: NextFunction) 
     return res.status(401).json({ error: "missing_token" });
   }
   try {
-    verifyCashierToken(token);
+    // The outlet this screen signed in for: every cashier route works on that outlet's bills only.
+    res.locals.cashierOutlet = verifyCashierToken(token).outlet;
   } catch {
     return res.status(401).json({ error: "invalid_or_expired_token" });
   }

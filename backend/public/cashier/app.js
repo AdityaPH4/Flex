@@ -33,7 +33,6 @@
   const KEYS = {
     token: "toit.cashier.token",
     outlet: "toit.cashier.outlet",
-    sound: "toit.cashier.sound",
   };
   const ALL = "__all__"; // outlet value meaning "every outlet"
   const TZ = "Asia/Kolkata"; // every outlet is in India; "today" means the IST day
@@ -74,7 +73,6 @@
     token: store.get(KEYS.token),
     outlet: store.get(KEYS.outlet), // null until picked, else a name or ALL
     singleOutlet: false, // the server offers exactly one outlet: no picker, no "Change"
-    soundOn: store.get(KEYS.sound) !== "0",
     tab: "live", // "live" | "all"
 
     // live board
@@ -184,7 +182,7 @@
 
   function beep() {
     const ctx = state.audio;
-    if (!state.soundOn || !ctx || ctx.state !== "running") return;
+    if (!ctx || ctx.state !== "running") return; // always on: the screen has no sound switch
     try {
       const start = ctx.currentTime;
       [[880, 0], [660, 0.2], [880, 0.4]].forEach(([freq, offset]) => {
@@ -213,10 +211,6 @@
     } catch { /* ignore */ }
   }
 
-  function renderSoundButton() {
-    $("sound-button").textContent = state.soundOn ? "Sound on" : "Sound off";
-  }
-
   // Browsers only allow audio after a tap. A freshly reloaded screen has had
   // none yet, so say so instead of silently never beeping.
   //
@@ -228,7 +222,7 @@
   let pointerDown = false;
   function updateSoundBanner() {
     if (pointerDown) return;
-    const needsTap = state.soundOn && (!state.audio || state.audio.state !== "running");
+    const needsTap = !state.audio || state.audio.state !== "running";
     $("sound-banner").classList.toggle("hidden", !(mainVisible() && needsTap));
   }
 
@@ -450,7 +444,7 @@
     $("reject-title").textContent = "Reject this payment?";
     $("reject-text").textContent =
       payerName(p) + " (ID " + p.employeeCode + ") · " + rupees(p.amount) + " · Bill " + b.billNo + "." +
-      (p.voucher ? " The voucher goes back to its owner, unused." : "");
+      (p.voucher ? (p.percent != null ? " The coupon goes back to its owner, unused." : " The voucher goes back to its owner, unused.") : "");
     const box = $("reject-actions");
     box.textContent = "";
     const keep = el("button", "btn ghost", "Keep it");
@@ -502,11 +496,11 @@
     voucher_expired: "This voucher has expired.",
     voucher_not_valid: "This voucher can no longer be redeemed.",
     voucher_in_use: "This voucher is already applied to a bill.",
-    is_discount_voucher: "This is a discount voucher. Use Discount voucher.",
+    is_discount_voucher: "This is a discount coupon. Use Discount Coupon.",
     not_discount_voucher: "This is a fixed voucher. Use Apply voucher.",
     discount_too_small: "The discount comes to less than ₹1.",
-    bill_has_discount: "This bill already has a discount voucher. It can't be used with any other voucher.",
-    bill_has_voucher: "This bill already has a voucher. A discount voucher can't be used with other vouchers.",
+    bill_has_discount: "This bill already has a discount coupon. It can't be used with any other coupon or voucher.",
+    bill_has_voucher: "This bill already has a voucher. A discount coupon can't be used with vouchers.",
     over_bill_amount: "This would be more than the bill amount.",
   };
   // A bill total as typed: rupees with up to 2 decimals.
@@ -527,7 +521,7 @@
   // discount = a discount voucher (percent% off, up to a ceiling): the bill total is asked too, and the
   // discount Treat works out from it is shown before Apply.
   function askVoucher(b, discount = false) {
-    $("reject-title").textContent = discount ? "Apply a discount voucher" : "Apply a voucher";
+    $("reject-title").textContent = discount ? "Apply a discount coupon" : "Apply a voucher";
     const clash = voucherClash(b, discount);
     if (clash) {
       $("reject-text").textContent = "Bill " + b.billNo + ".";
@@ -544,8 +538,8 @@
     }
     $("reject-text").textContent = discount
       ? b
-        ? "Bill " + b.billNo + ". Type the bill total and the discount voucher's 6-digit code. Treat works out the discount."
-        : "Type the bill number, the bill total and the discount voucher's 6-digit code. Treat works out the discount."
+        ? "Bill " + b.billNo + ". Type the bill total and the discount coupon's 6-digit code. Treat works out the discount."
+        : "Type the bill number, the bill total and the discount coupon's 6-digit code. Treat works out the discount."
       : b
       ? "Bill " + b.billNo + " · " + rupees(b.amount) + " so far. Type the voucher's 6-digit code; its full value is added to the bill."
       : "Type the bill number and the voucher's 6-digit code. The voucher's full value is added to that bill.";
@@ -610,13 +604,13 @@
         preview.replaceChildren(
           el("span", "", d.percent + "% of " + rupees(Number(total.value)) + " = "),
           el("b", "", rupees(d.discount)),
-          el("span", "", d.discount === d.ceiling ? " (the most this voucher gives)" : " (up to " + rupees(d.ceiling) + ")")
+          el("span", "", d.discount === d.ceiling ? " (the most this coupon gives)" : " (up to " + rupees(d.ceiling) + ")")
         );
       } catch (err) {
         if (asked !== key) return;
         if (err.status === 401) return signOut("Your session ended. Please sign in again.");
         preview.replaceChildren();
-        $("reject-error").textContent = VOUCHER_ERRORS[err.message] || "Unable to check the voucher. Please check the connection and retry.";
+        $("reject-error").textContent = VOUCHER_ERRORS[err.message] || "Unable to check the coupon. Please check the connection and retry.";
         $("reject-error").classList.remove("hidden");
       }
     }
@@ -976,7 +970,6 @@
     // shortcut: a bill started from a voucher needs one outlet; with "All outlets" use the card's button, change when a multi-outlet till needs it.
     $("voucher-button").classList.toggle("hidden", state.outlet === ALL);
     $("discount-button").classList.toggle("hidden", state.outlet === ALL);
-    renderSoundButton();
     setStatus("live");
     keepAwake();
     setTab("live");
@@ -1023,7 +1016,6 @@
     try {
       const data = await api("/outlets");
       for (const name of data.outlets) list.append(outletButton(name, name, false));
-      list.append(outletButton(ALL, "All outlets", true));
     } catch (err) {
       if (err.status === 401) {
         signOut("Your session ended. Please sign in again.");
@@ -1054,10 +1046,6 @@
 
   function loginErrorText(err) {
     if (err.status === 401) return "That password isn't right.";
-    if (err.status === 429) {
-      const mins = Math.max(1, Math.ceil(((err.data && err.data.retryAfterSeconds) || 300) / 60));
-      return "Too many wrong attempts. Try again in " + mins + " minute" + (mins === 1 ? "" : "s") + ".";
-    }
     if (err.status === 503) return "This screen isn't set up yet.";
     return "Couldn't reach the server. Check the connection and try again.";
   }
@@ -1103,17 +1091,6 @@
     state.query = event.target.value;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(renderAll, SEARCH_DEBOUNCE_MS);
-  });
-
-  $("sound-button").addEventListener("click", () => {
-    state.soundOn = !state.soundOn;
-    store.set(KEYS.sound, state.soundOn ? "1" : "0");
-    if (state.soundOn) {
-      ensureAudio();
-      beep(); // so the tap also proves it works
-    }
-    renderSoundButton();
-    updateSoundBanner();
   });
 
   const unlockAudio = () => {

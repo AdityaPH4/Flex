@@ -401,8 +401,8 @@ share, copy, revoke.
 - **At the till.** On a bill's card on the cashier screen, **Apply voucher** asks for
   the 6-digit code; the **Voucher** button in the top bar asks for an 8-digit bill number
   too, and starts a card of its own when nobody has paid that bill (a guest paying with a
-  voucher; hidden while the screen is on "All outlets"). Both call
-  `POST /api/cashier/vouchers/apply`, body `{ code, billNo, outlet }`.
+  voucher). Both call `POST /api/cashier/vouchers/apply`, body `{ code, billNo }` (an `outlet` is ignored:
+  the bill is at the screen's own outlet).
   The voucher is used **in full**, whatever the bill is, and the use is recorded as a
   normal `BenefitTransaction` on that bill (`voucherId` set, owner's wallet, in the bill's group so it shares the bill's OTP),
   so it appears as one more line on the card and the card's amount goes up by the
@@ -437,9 +437,9 @@ It is a `Voucher` with `percent` set (null = a fixed voucher); `amount` is the c
 - **Creating.** The employee types the percent (whole number, 1-100) and sets "Up to" with a slider in ₹50
   steps (`DISCOUNT_STEP`, `backend/src/lib/discount.ts`). `POST /api/me/benefits/vouchers` with
   `{ amount, percent, note? }`; the whole ceiling is held, in the same atomic UPDATE as a voucher.
-- **At the till.** "Discount voucher" in the top bar, or "Apply discount" on a bill's card, asks for the bill
+- **At the till.** "Discount Coupon" in the top bar (the server screen calls these discount coupons), or "Apply discount" on a bill's card, asks for the bill
   number, the **bill total (tax included)** and the code. `GET /api/cashier/vouchers/:code/discount?billAmount=`
-  previews the discount; `POST /api/cashier/vouchers/apply-discount` `{ code, billNo, billAmount, outlet }`
+  previews the discount; `POST /api/cashier/vouchers/apply-discount` `{ code, billNo, billAmount }` (the screen's own outlet)
   adds a line of `round(billAmount x percent / 100)`, capped at the ceiling, on the bill (shares its OTP;
   `BenefitTransaction.billAmount` keeps the total typed). The cashier enters that figure in Digitory as a
   **flat** discount, not as a percent, so reconcile matches. Refused: `is_discount_voucher` (a discount code in
@@ -536,16 +536,21 @@ types the OTPs into Digitory.
 
 **URL:** `https://<server>/cashier/` (served by the backend, same as `/admin`).
 
-**Login:** the shared password in `CASHIER_PASSWORD` (`backend/.env`). Leaving
-it unset keeps the screen locked (login answers 503). Changing it signs every
-till out - the token carries a fingerprint of the password. Sessions last
-`CASHIER_SESSION_TTL_DAYS` (default 14). Ten wrong passwords from one address
-lock that address out for five minutes.
+**Login: one password per outlet (since 2026-12-30).** Each outlet in `OUTLET_NAMES`
+(`backend/src/lib/outlets.ts`: TOIT Indiranagar, TOIT Mahadevapura) has its own password in
+`CASHIER_PASSWORD_<OUTLET>` (`CASHIER_PASSWORD_TOIT_INDIRANAGAR`, `CASHIER_PASSWORD_TOIT_MAHADEVAPURA`, in
+`backend/.env`; `backend/src/lib/cashierPasswords.ts`). The password a screen signs in with decides its
+outlet: the token names that outlet, and every cashier route works on that outlet's bills only (live board,
+All Transactions, accept, reject, vouchers); an `outlet` the screen sends is ignored. An outlet without a
+password has no screen; with none set the login answers 503, and two outlets sharing a password answers 503
+too. Changing an outlet's password signs out that outlet's tills only - the token carries a fingerprint of
+it. The old single `CASHIER_PASSWORD` is no longer read, and tokens from before (no outlet in them) are
+refused, so those tablets sign in again. Sessions last `CASHIER_SESSION_TTL_DAYS` (default 14). Wrong passwords have no limit (the owner's call,
+2026-12-30: a locked-out till must never block service; the old ten-tries lockout is gone).
 
-**Which payments it shows:** after logging in the cashier picks the outlet
-(the list lives in `backend/src/lib/outlets.ts` and must match `OUTLETS` in
-`mobile/app/record-benefit.tsx`) or "All outlets"; only payments recorded for
-that outlet appear, on both tabs below.
+**Which payments it shows:** only its own outlet's (the outlet names must match `OUTLETS` in
+`mobile/app/record-benefit.tsx`), on both tabs below. `/api/cashier/outlets` answers with that one outlet,
+so the screen skips its outlet picker and shows the outlet's name in the top bar.
 
 **Two tabs** (the control sits just before "Sign out"):
 
@@ -572,8 +577,8 @@ that outlet appear, on both tabs below.
   soon as a new payment arrives, and a banner says so if payments are waiting
   on the live board while the cashier browses.
 
-**On the device:** it beeps on a new payment (browsers only allow sound after
-a tap - a banner says so after a reload), keeps the screen awake, shows
+**On the device:** it beeps on a new payment, always: there is no sound switch (removed 2026-12-30;
+browsers only allow sound after a tap - a banner says so after a reload), keeps the screen awake, shows
 "Reconnecting..." and recovers by itself if the connection drops, and
 remembers which cards were cleared (hiding the card is stored on that device
 only). "Accept" asks for confirmation, then also tells the server
@@ -618,11 +623,11 @@ Source: `backend/src/routes/cashier.ts` (API) and `backend/public/cashier/`
 | POST | `/api/admin/reconcile` | admin | Digitory Discount Report orders (`{ from, to, outlet, orders: [{ orderNo, date, time, cashier, discountName, discountAmount, discountReason, comment }] }`): matched by the Treat OTP in the comment; answers `matched`, `needsLook`, `noOtp`, `missing` and a `summary` |
 | GET | `/api/admin/employees/export` | admin | `?category=all\|joiners\|leavers\|revoked` (default all): the chosen list in the import's column shape |
 | GET | `/api/admin/events` | admin | The activity log as plain sentences: `{ events: [{ at, what, ok, problem }] }`; `?search=` filters the words, `?days=` the age |
-| POST | `/api/cashier/login` | - | Cashier screen login (shared password) |
-| GET | `/api/cashier/outlets` | cashier | The outlets a till can be set to |
-| GET | `/api/cashier/payments` | cashier | Bills not yet accepted (no `since`: all of them, up to 24 hours back; with `since`: the ones that changed), one entry per bill with all its payers - the live board (`outlet`, `since`, `limit`) |
-| GET | `/api/cashier/transactions` | cashier | Every confirmed payment since midnight IST, newest first (`outlet`) |
-| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill (8-digit `billNo`; a card of its own if nobody paid it): `{ code, billNo, outlet }`; reserves it (`pending`) and adds it as a line on the bill, spent only when the bill is accepted; returns `{ payment }` (the new line) |
+| POST | `/api/cashier/login` | - | Server screen login: one password per outlet; answers `{ token, outlet, expiresInDays }` (401 wrong password, no limit on tries; 503 none set, or two outlets share one) |
+| GET | `/api/cashier/outlets` | cashier | This screen's own outlet (one), so the screen skips its picker |
+| GET | `/api/cashier/payments` | cashier | Bills not yet accepted (no `since`: all of them, up to 24 hours back; with `since`: the ones that changed), one entry per bill with all its payers - the live board, this screen's outlet only (`since`, `limit`) |
+| GET | `/api/cashier/transactions` | cashier | Every confirmed payment since midnight IST at this screen's outlet, newest first |
+| POST | `/api/cashier/vouchers/apply` | cashier | Apply a voucher to a bill at this screen's outlet (8-digit `billNo`; a card of its own if nobody paid it): `{ code, billNo }`; reserves it (`pending`) and adds it as a line on the bill, spent only when the bill is accepted; returns `{ payment }` (the new line) |
 | POST | `/api/cashier/payments/accept` | cashier | Accept a bill: `{ ids: [...] }` = every payer on the card; sets `acceptedAt` so their apps show the success tick |
 | POST | `/api/cashier/payments/:id/reject` | cashier | Void one payer's payment and return the amount to their balance (a voucher line: the voucher just goes back to active, nothing was spent); 409 `already_accepted` once accepted |
 

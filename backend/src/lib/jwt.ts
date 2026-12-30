@@ -81,34 +81,36 @@ export function verifyTechToken(token: string): TechTokenPayload {
 // Its own token shape again, so neither an employee session nor an admin
 // token can be used on the cashier feed (and a cashier token has no
 // sessionId / isAdmin, so it can't be replayed anywhere else either). The
-// token also carries a short fingerprint of the cashier password: change
-// CASHIER_PASSWORD and every token issued under the old one stops working,
-// which is the only way to sign out a lost till tablet.
+// token names the outlet whose password signed it in (the screen sees only
+// that outlet) and carries a short fingerprint of that password: change an
+// outlet's CASHIER_PASSWORD_<OUTLET> and every token issued under the old one
+// stops working, which is the only way to sign out a lost till tablet.
 
 export interface CashierTokenPayload {
   role: "cashier";
+  outlet: string;
   pwv: string;
 }
 
-function cashierPasswordVersion(): string {
-  return crypto
-    .createHash("sha256")
-    .update(`cashier:${env.cashierPassword}`)
-    .digest("hex")
-    .slice(0, 16);
+/** A fingerprint of the outlet's current password; null when the outlet has none (no screen). */
+function cashierPasswordVersion(outlet: string): string | null {
+  const password = Object.hasOwn(env.cashierPasswords, outlet) ? env.cashierPasswords[outlet] : "";
+  if (!password) return null;
+  return crypto.createHash("sha256").update(`cashier:${outlet}:${password}`).digest("hex").slice(0, 16);
 }
 
-export function signCashierToken(): string {
-  return jwt.sign(
-    { role: "cashier", pwv: cashierPasswordVersion() } satisfies CashierTokenPayload,
-    env.jwtSecret,
-    { expiresIn: `${env.cashierSessionTtlDays}d` }
-  );
+export function signCashierToken(outlet: string): string {
+  const pwv = cashierPasswordVersion(outlet);
+  if (!pwv) throw new Error(`no server-screen password for ${outlet}`);
+  return jwt.sign({ role: "cashier", outlet, pwv } satisfies CashierTokenPayload, env.jwtSecret, {
+    expiresIn: `${env.cashierSessionTtlDays}d`,
+  });
 }
 
 export function verifyCashierToken(token: string): CashierTokenPayload {
   const payload = jwt.verify(token, env.jwtSecret) as CashierTokenPayload;
-  if (!env.cashierPassword || payload.role !== "cashier" || payload.pwv !== cashierPasswordVersion()) {
+  // A token from before outlets had their own passwords has no outlet: refused, so that screen signs in again.
+  if (payload.role !== "cashier" || typeof payload.outlet !== "string" || !payload.pwv || payload.pwv !== cashierPasswordVersion(payload.outlet)) {
     throw new Error("not a valid cashier token");
   }
   return payload;
