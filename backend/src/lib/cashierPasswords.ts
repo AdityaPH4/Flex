@@ -23,9 +23,13 @@ function constantTimeEquals(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+// Capitals and spaces at either end don't count (2026-12-30): tablet keyboards capitalise the first letter, and a
+// till must never be stuck at the sign-in screen (the owner wants no blockers there).
+const loose = (password: string) => password.trim().toLowerCase();
+
 /** Every outlet whose password this is (one, normally). All are checked, so the time taken doesn't tell which matched. */
 export function outletsForPassword(password: string, passwords: Record<string, string>): string[] {
   return Object.entries(passwords)
-    .filter(([, p]) => constantTimeEquals(password, p))
+    .filter(([, p]) => constantTimeEquals(loose(password), loose(p)))
     .map(([outlet]) => outlet);
 }

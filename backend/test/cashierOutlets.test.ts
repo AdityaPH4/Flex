@@ -116,3 +116,13 @@ test("wrong passwords never lock a till out: there is no limit on tries (the own
   for (let i = 0; i < 15; i++) assert.equal(await tryLogin("a-wrong-password"), 401);
   assert.equal(await tryLogin("test-mahadevapura"), 200);
 });
+
+test("capitals and spaces around the password don't matter (tablet keyboards capitalise the first letter)", async () => {
+  for (const typed of ["TEST", "Test", " test ", "TEST-MAHADEVAPURA "]) {
+    const r = await login(typed);
+    assert.equal(r.status, 200, typed);
+  }
+  assert.equal((await login("TEST")).body.outlet, IND);
+  assert.equal((await login(" Test-Mahadevapura")).body.outlet, MAH);
+  assert.equal((await login("tes")).status, 401);
+});

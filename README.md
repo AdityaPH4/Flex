@@ -546,7 +546,8 @@ password has no screen; with none set the login answers 503, and two outlets sha
 too. Changing an outlet's password signs out that outlet's tills only - the token carries a fingerprint of
 it. The old single `CASHIER_PASSWORD` is no longer read, and tokens from before (no outlet in them) are
 refused, so those tablets sign in again. Sessions last `CASHIER_SESSION_TTL_DAYS` (default 14). Wrong passwords have no limit (the owner's call,
-2026-12-30: a locked-out till must never block service; the old ten-tries lockout is gone).
+2026-12-30: a locked-out till must never block service; the old ten-tries lockout is gone). Capitals and spaces at
+either end of the password don't count (tablet keyboards capitalise the first letter).
 
 **Which payments it shows:** only its own outlet's (the outlet names must match `OUTLETS` in
 `mobile/app/record-benefit.tsx`), on both tabs below. `/api/cashier/outlets` answers with that one outlet,
