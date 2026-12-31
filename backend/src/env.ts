@@ -72,7 +72,7 @@ export const env = {
   adminSessionTtlHours: Number(process.env.ADMIN_SESSION_TTL_HOURS ?? 12),
 
   // Server screen (/cashier): one password per outlet, CASHIER_PASSWORD_<OUTLET> (CASHIER_PASSWORD_TOIT_INDIRANAGAR,
-  // CASHIER_PASSWORD_TOIT_MAHADEVAPURA). The password a screen signs in with decides which outlet it shows; an outlet
+  // CASHIER_PASSWORD_TOIT_MAHADEVAPURA, CASHIER_PASSWORD_TOIT_PUNE). The password a screen signs in with decides which outlet it shows; an outlet
   // without one has no screen. Changing an outlet's password signs out that outlet's screens only (see lib/jwt.ts).
   cashierPasswords: readCashierPasswords(OUTLET_NAMES),
   cashierSessionTtlDays: Number(process.env.CASHIER_SESSION_TTL_DAYS ?? 14),

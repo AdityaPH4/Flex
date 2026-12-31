@@ -537,8 +537,8 @@ types the OTPs into Digitory.
 **URL:** `https://<server>/cashier/` (served by the backend, same as `/admin`).
 
 **Login: one password per outlet (since 2026-12-30).** Each outlet in `OUTLET_NAMES`
-(`backend/src/lib/outlets.ts`: TOIT Indiranagar, TOIT Mahadevapura) has its own password in
-`CASHIER_PASSWORD_<OUTLET>` (`CASHIER_PASSWORD_TOIT_INDIRANAGAR`, `CASHIER_PASSWORD_TOIT_MAHADEVAPURA`, in
+(`backend/src/lib/outlets.ts`: TOIT Indiranagar, TOIT Mahadevapura, TOIT Pune since 2026-12-31) has its own password in
+`CASHIER_PASSWORD_<OUTLET>` (`CASHIER_PASSWORD_TOIT_INDIRANAGAR`, `CASHIER_PASSWORD_TOIT_MAHADEVAPURA`, `CASHIER_PASSWORD_TOIT_PUNE`, in
 `backend/.env`; `backend/src/lib/cashierPasswords.ts`). The password a screen signs in with decides its
 outlet: the token names that outlet, and every cashier route works on that outlet's bills only (live board,
 All Transactions, accept, reject, vouchers); an `outlet` the screen sends is ignored. An outlet without a

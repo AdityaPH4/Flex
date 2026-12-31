@@ -99,6 +99,7 @@ test("passwords are read per outlet, and a password two outlets share opens neit
   const { cashierPasswordVar, readCashierPasswords, outletsForPassword } = await import("../src/lib/cashierPasswords");
   assert.equal(cashierPasswordVar(IND), "CASHIER_PASSWORD_TOIT_INDIRANAGAR");
   assert.equal(cashierPasswordVar(MAH), "CASHIER_PASSWORD_TOIT_MAHADEVAPURA");
+  assert.equal(cashierPasswordVar("TOIT Pune"), "CASHIER_PASSWORD_TOIT_PUNE");
   assert.deepEqual(readCashierPasswords([IND, MAH], { CASHIER_PASSWORD_TOIT_MAHADEVAPURA: "m", CASHIER_PASSWORD: "old" }), { [MAH]: "m" });
   assert.deepEqual(outletsForPassword("m", { [IND]: "i", [MAH]: "m" }), [MAH]);
   assert.deepEqual(outletsForPassword("x", { [IND]: "i", [MAH]: "m" }), []);

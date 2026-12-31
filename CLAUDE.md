@@ -39,14 +39,13 @@ and things to be careful not to break.
   (`mobile/src/components/PaymentSuccess.tsx`). An accepted payment can no
   longer be rejected (409 `already_accepted`). Since 2026-12-30 each outlet has its own
   server-screen password, `CASHIER_PASSWORD_<OUTLET>` (`CASHIER_PASSWORD_TOIT_INDIRANAGAR`,
-  `CASHIER_PASSWORD_TOIT_MAHADEVAPURA`; `backend/src/lib/cashierPasswords.ts`); the old shared
+  `CASHIER_PASSWORD_TOIT_MAHADEVAPURA`, `CASHIER_PASSWORD_TOIT_PUNE`; `backend/src/lib/cashierPasswords.ts`); the old shared
   `CASHIER_PASSWORD` is not read. The password decides the screen's outlet: the token carries it and every
   `/api/cashier` route acts on that outlet's bills only (an `outlet` the screen sends is ignored), so a screen
   never shows the outlet picker. Screens exist for `OUTLET_NAMES` (`backend/src/lib/outlets.ts`: Indiranagar,
-  Mahadevapura). Wrong passwords have NO limit (the owner's call, 2026-12-30: a locked-out till must never
+  Mahadevapura, Pune since 2026-12-31). Wrong passwords have NO limit (the owner's call, 2026-12-30: a locked-out till must never
   block service) - don't add a lockout back without asking. The employee app's `OUTLETS` in
-  `mobile/app/record-benefit.tsx` still lists three (TOIT Pune has no screen) and must be brought in line
-  when outlets change. On the screen, percent vouchers are called "Discount Coupon"s (2026-12-30), and the
+  `mobile/app/record-benefit.tsx` lists the same three and must be kept in line when outlets change. On the screen, percent vouchers are called "Discount Coupon"s (2026-12-30), and the
   new-payment sound is always on (no switch). The page is installable (`manifest.webmanifest`,
   "Add to Home screen" at `/cashier/`). It reloads itself within a minute of
   a deploy (compares its own files' ETags; not while a Reject/Accept
