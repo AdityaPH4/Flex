@@ -722,8 +722,15 @@ document.getElementById("export-button").addEventListener("click", async () => {
 
 // One Excel cell as the text the import expects: dates as 08-Oct-2026, numbers
 // without a trailing .0, everything trimmed. (The server wants strings.)
+// A date cell comes from SheetJS 0.18.5 as local midnight worked out with 1899's time-zone offset: in India
+// (+5:21 then, +5:30 now) that is 23:51 the day BEFORE, so getDate() was a day early. Rounding to the nearest
+// UTC midnight gives the day Excel shows in any time zone within 12 h of UTC.
+// shortcut: assumes date-only cells (a time after about 6 PM would round to the next day); fine for these columns.
 function cellToText(v) {
-  if (v instanceof Date) return `${String(v.getDate()).padStart(2, "0")}-${MONTHS[v.getMonth()]}-${v.getFullYear()}`;
+  if (v instanceof Date) {
+    const day = new Date(Math.round(v.getTime() / 86400000) * 86400000);
+    return `${String(day.getUTCDate()).padStart(2, "0")}-${MONTHS[day.getUTCMonth()]}-${day.getUTCFullYear()}`;
+  }
   return v == null ? "" : String(v).trim();
 }
 

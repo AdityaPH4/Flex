@@ -315,20 +315,22 @@ adminRouter.get("/employees/roster-changes", async (_req, res) => {
   });
 });
 
-// Tries a few common spreadsheet date formats before giving up - dates here
-// are informational only (see schema.prisma comment on the wallet_* fields),
-// so a row is never rejected just because a date didn't parse.
+// Tries a few common spreadsheet date formats before giving up (null): the import
+// schema then refuses the row as "not a date" rather than saving it blank.
 function parseFlexibleDate(raw: string | undefined): Date | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  // DD-MMM-YYYY or DD/MM/YYYY or DD-MM-YYYY
-  const dmy = trimmed.match(/^(\d{1,2})[-/]([A-Za-z]{3,9}|\d{1,2})[-/](\d{4})/);
+  // DD-MMM-YYYY, DD/MM/YYYY, DD-MM-YYYY or DD.MM.YYYY, always day first (India). A two-digit year follows
+  // Excel's rule (00-29 = 2000s, 30-99 = 1900s). Left to JavaScript's own parser below, dots and two-digit
+  // years came out month first: 01.12.2026 and 01-12-26 were saved as 12 Jan 2026.
+  const dmy = trimmed.match(/^(\d{1,2})[-/.]([A-Za-z]{3,9}|\d{1,2})[-/.](\d{4}|\d{2})(?!\d)/);
   if (dmy) {
-    const [, d, m, y] = dmy;
+    const [, d, m, yy] = dmy;
+    const y = yy.length === 4 ? Number(yy) : Number(yy) + (Number(yy) < 30 ? 2000 : 1900);
     const monthNum = /^\d+$/.test(m) ? Number(m) - 1 : new Date(`${m} 1, 2000`).getMonth();
-    const date = new Date(Number(y), monthNum, Number(d));
+    const date = new Date(y, monthNum, Number(d));
     // 31/13/2026 or 30-Feb-2026 is a typo, not a date: never roll it over into another month.
     return date.getDate() === Number(d) && date.getMonth() === monthNum ? date : null;
   }

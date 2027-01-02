@@ -40,7 +40,7 @@ function loadGoogleIdentityScript(): Promise<void> {
 const PHONE_ERRORS: Record<string, string> = {
   invalid_phone: "Enter your 10-digit mobile number.",
   invalid_body: "Enter the 6-digit code from WhatsApp.",
-  phone_not_registered: "This number isn't registered with Treat. Please ask HR.",
+  phone_not_registered: "This number isn't registered with Treat. Please check the number you entered, or contact HR.",
   phone_shared: "This number is on more than one employee's record. Please use Google, or ask HR.",
   too_many_codes: "Too many codes asked for. Wait a few minutes and try again.",
   whatsapp_failed: "Couldn't send the code. Try again, or use Google.",
@@ -195,7 +195,7 @@ export default function LoginScreen() {
             ? "Sign in using your registered company Google account"
             : mode === "phone"
               ? "Sign in with the mobile number on your HR record. We'll send a code on WhatsApp."
-              : "Please check your WhatsApp for the 6-digit code sent to your number. It may take up to a minute to arrive."}
+              : `Please check your WhatsApp for the 6-digit code sent to the number ${phone}. It may take up to a minute to arrive.`}
         </Text>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
